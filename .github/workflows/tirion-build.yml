@@ -97,7 +97,7 @@ jobs:
         run: |
           mkdir -p docs/tirion-sessions
           stamp=$(date -u +%Y%m%dT%H%M%SZ)
-          log="docs/tirion-sessions/${stamp}-$(basename "$PROMPT_FILE" .md).log"
+          log="docs/tirion-sessions/${stamp}-$(basename "$PROMPT_FILE" .md).txt"
           echo "SESSION_LOG=$log" >> "$GITHUB_ENV"
           # shellcheck disable=SC2086
           set -o pipefail
@@ -113,7 +113,9 @@ jobs:
         run: |
           git config user.name "Redoxwork"
           git config user.email "davidwork5366@gmail.com"
+          rm -rf node_modules coverage
           git add -A
+          git add -f docs/tirion-sessions || true
           if git diff --cached --quiet; then
             echo "Tirion made no changes."
             exit 0
