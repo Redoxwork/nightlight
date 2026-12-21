@@ -9,14 +9,22 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "help = print Tirion's CLI help only, build = run a prompt"
+        description: "help = print CLI help, test = check the model with a tiny prompt, build = run the prompt file"
         type: choice
-        options: [help, build]
+        options: [help, test, build]
         default: help
       prompt_file:
         description: "Prompt file for build mode"
         type: string
         default: docs/tirion-prompts/01-build.md
+      provider:
+        description: "Tirion provider id (google or openrouter)"
+        type: string
+        default: google
+      model:
+        description: "Base model for Tirion's Build role"
+        type: string
+        default: gemini-2.5-flash
       extra_args:
         description: "Extra Tirion arguments (for example a model flag)"
         type: string
@@ -36,7 +44,10 @@ jobs:
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      GOOGLE_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       TIRION_HOME: ${{ github.workspace }}/../.tirion-home
+      TIRION_BUILD_PROVIDER_PROFILE: ${{ inputs.provider }}
+      TIRION_BUILD_BASE_MODEL: ${{ inputs.model }}
     steps:
       - uses: actions/checkout@v5
 
@@ -61,6 +72,18 @@ jobs:
             echo "===== tirion help $t ====="
             tirion help "$t" 2>&1 | head -200 || true
           done
+
+      - name: Check providers and model
+        if: inputs.mode == 'test'
+        run: |
+          for c in "providers --help" "providers" "auth --help" "config --help" "doctor"; do
+            echo "===== tirion $c ====="
+            # shellcheck disable=SC2086
+            tirion $c 2>&1 | head -150 || true
+          done
+          echo "===== tiny prompt ====="
+          tirion --mode ask --access workspace --prompt-permission-mode fail-on-ask \
+            --timeout 120 --prompt "Reply with the single word OK." 2>&1 || true
 
       - name: Run Tirion on the prompt
         if: inputs.mode == 'build'
