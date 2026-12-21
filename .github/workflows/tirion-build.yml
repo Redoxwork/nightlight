@@ -38,18 +38,16 @@ jobs:
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       TIRION_HOME: ${{ github.workspace }}/../.tirion-home
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
 
       - name: Install Tirion CLI
         run: |
           curl -fsSL https://raw.githubusercontent.com/tirioncode/tirion/main/install.sh | sh
-          for d in "$HOME/.local/bin" "$HOME/.tirion/bin" "$HOME/bin"; do
-            [ -d "$d" ] && echo "$d" >> "$GITHUB_PATH"
-          done
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Show Tirion help
         if: inputs.mode == 'help'
