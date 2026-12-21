@@ -289,6 +289,15 @@ Unit tests cover triage rules, atomic file helpers, the JSONL log writer and hea
 
 `sonar-project.properties` points SonarQube at `src`, `test` and `coverage/lcov.info`.
 
+## AI tools used besides Tirion
+
+Tirion wrote the application code, tests, demo site and most of this README. Other AI tools were used around it:
+
+- **Claude** (Anthropic): planning the project, writing the Tirion prompts in `docs/tirion-prompts/`, writing the GitHub Actions workflows, running attack tests and reviewing each build, and producing the demo video (renderer, edit and sound).
+- **ChatGPT** (OpenAI): polishing the demo video voiceover script.
+- **DeepSeek** (`deepseek/deepseek-v4.1-flash`, via OpenRouter): the model behind Tirion's sessions and the crew's Omega model calls. Google Gemini was tried first and hit its free daily limit.
+- **Kokoro** (open-source text-to-speech): the demo video voiceover.
+
 ## How Tirion was used
 
 Tirion wrote this code through headless sessions whose prompts live in `docs/tirion-prompts/` and whose logs live in `docs/tirion-sessions/`.
