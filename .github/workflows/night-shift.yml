@@ -16,6 +16,10 @@ on:
         description: "Minutes between audit cycles"
         type: string
         default: "20"
+      fresh_start:
+        description: "Delete old nightlight/* fix branches before starting"
+        type: boolean
+        default: false
   # To run every night, add:
   # schedule:
   #   - cron: "0 21 * * *"   # 22:00 Lagos time
@@ -52,6 +56,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/nightlight-setup
+      - name: Fresh start (delete old fix branches)
+        if: inputs.fresh_start
+        run: |
+          for b in $(git ls-remote --heads origin 'nightlight/*' | awk '{print $2}' | sed 's#refs/heads/##'); do
+            echo "deleting old fix branch $b"
+            git push origin --delete "$b"
+          done
       - id: id
         run: echo "run_id=night-$(date -u +%Y%m%d-%H%M)" >> "$GITHUB_OUTPUT"
       - name: Run the crew (first shift)
