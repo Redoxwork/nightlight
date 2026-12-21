@@ -307,7 +307,7 @@ def s2(ctx, t, d):
         s = 1 + 1.2 * (1 - ease((t - L[4]["start"]) / 0.3))
         ctx.set_source_rgba(0.02, 0.03, 0.07, 0.8 * ga); ctx.paint()
         ctx.set_source_rgba(0.04, 0.05, 0.1, ga); ctx.arc(W / 2, 430, 110 * s, 0, 6.283); ctx.fill()
-        badge(ctx, W / 2, 430, "D", RED, s, ga, sub="accessibility grade: 55 / 100"); ctx.restore()
+        badge(ctx, W / 2, 430, "D", RED, s, ga, sub="site grade: 68 / 100"); ctx.restore()
     caption(ctx, "s2", t)
 
 TL = json.load(open(f"{A}/tirion-lines.json"))
@@ -558,7 +558,7 @@ def s7(ctx, t, d):
         morph = ease((t - gs - 0.6) / 0.5)
         col = tuple(lerp(RED[i], GREEN[i], morph) for i in range(3))
         ps = 1 + 0.15 * math.sin(clamp((t - gs - 0.6) / 0.5) * math.pi)
-        badge(ctx, W / 2, 460, "D" if morph < 0.5 else "A", col, ps, ga, sub="55  →  100")
+        badge(ctx, W / 2, 460, "D" if morph < 0.5 else "A", col, ps, ga, sub="68  →  100")
     pa = fade(t, L[2]["start"], 0.3) * (1 - fade(t, L[3]["start"], 0.3))
     if pa > 0:
         ctx.set_source_rgba(0.02, 0.03, 0.07, 0.6 * pa); ctx.paint()
@@ -602,7 +602,7 @@ def s8(ctx, t, d):
         window(ctx, 260, 110 + dy, 1400, 760, "MORNING_REPORT.html", a)
         if os.path.exists(f"{A}/{CFG['report_shot']}"):
             s_ = img(CFG["report_shot"]); full = s_.get_height() * 1396 / s_.get_width()
-            scrollpx = lerp(0, max(0, full - 710), smooth((t - 1.5) / (end_t - 2.5)))
+            scrollpx = lerp(0, min(520, max(0, full - 710)), smooth((t - 1.8) / (end_t - 2.8)))
             ctx.save(); ctx.rectangle(262, 160 + dy, 1396, 708); ctx.clip()
             ctx.translate(262, 160 + dy - scrollpx); sc = 1396 / s_.get_width(); ctx.scale(sc, sc)
             ctx.set_source_surface(s_, 0, 0); ctx.paint_with_alpha(a); ctx.restore()

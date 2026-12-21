@@ -1,1 +1,8 @@
-{"shift1":"16:52 → 20:10","shift2":"20:10 → 23:40","handoff":"20:10","handoff_line":"20:10  system  night shift resumed after restart","report_shot":"morning-report.png","report_crop":1000}
+{
+ "shift1": "16:53 \u2192 20:08",
+ "shift2": "20:09 \u2192 23:20",
+ "handoff": "20:09",
+ "handoff_line": "20:09  system  night shift resumed after restart",
+ "report_shot": "morning-report-body.png",
+ "report_crop": 1000
+}
