@@ -32,6 +32,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: tirion-build
@@ -116,6 +117,7 @@ jobs:
         if: always() && inputs.mode == 'build'
         env:
           PROMPT_FILE: ${{ inputs.prompt_file }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "Redoxwork"
           git config user.email "davidwork5366@gmail.com"
@@ -137,6 +139,9 @@ jobs:
           git commit -m "Tirion build: $(basename "$PROMPT_FILE" .md)"
           git format-patch -1 --stdout > "$RUNNER_TEMP/tirion-work.patch"
           git push
+          # Pushes made with the Actions token do not trigger other
+          # workflows, so start the SonarQube scan explicitly.
+          gh workflow run sonar.yml --ref main
 
       - name: Save Tirion's work as an artifact
         if: always() && inputs.mode == 'build'
