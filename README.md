@@ -1,6 +1,44 @@
-# nightlight
+# Nightlight
 
-Overnight Omega agent crew that audits live websites, fixes safe accessibility and broken-link issues, and writes a morning report.
+**You sleep. It ships.**
+
+Nightlight is a small crew of Omega agents that works the night shift on your websites. It audits live pages for accessibility problems and broken links, hands each safe fix to Tirion, re-checks every change before keeping it, and leaves you one pull request and a morning report you can trust.
+
+It never fakes a fix: a change only stays if the re-check proves the problem is gone and nothing new broke. Anything risky, or anything it fails at twice, goes on a "needs human" list instead.
+
+## At a glance
+
+| | |
+|---|---|
+| **The chore** | Finding and fixing accessibility issues and dead links on live sites, every night |
+| **The crew** | Scout, Triage, Fixer, Gatekeeper, Reporter, run as an Omega durable workflow |
+| **Who writes the fixes** | Tirion, called headless by the Fixer. It is the only part allowed to edit site code |
+| **Who built Nightlight** | Tirion, across 10 headless build sessions ([prompts](docs/tirion-prompts/), [session logs](docs/tirion-sessions/)) |
+| **Quality gate** | SonarQube Cloud, passing on `main` (0 bugs, 0 vulnerabilities, 0 code smells) |
+| **Unattended run** | 6.5 hours on GitHub Actions across two machines, with the second resuming the first one's saved state ([run logs](runs/)) |
+| **Result on the demo site** | Grade D (55) to A (100), 8 verified fixes in one pull request |
+| **Tests** | 125 passing, about 94% line coverage |
+
+## How Tirion and Omega work together
+
+```
+           Omega durable workflow (every step checkpointed, resumable)
+ ┌────────┐   ┌────────┐   ┌───────────────┐   ┌────────────┐   ┌──────────┐
+ │ Scout  │ → │ Triage │ → │ Fixer         │ → │ Gatekeeper │ → │ Reporter │
+ │ audits │   │ safe?  │   │ tirion --mode │   │ re-audit,  │   │ morning  │
+ │ pages  │   │        │   │ build (headless)  │ keep/revert│   │ report   │
+ └────────┘   └────────┘   └───────────────┘   └────────────┘   └──────────┘
+```
+
+- **Omega** owns the crew: one workflow step per agent, a durable run store so a killed process resumes from its last saved step, a run lock so two processes never fight over one run, and an append-only `run.log`.
+- **Tirion** does two jobs: it built this whole project through headless sessions in GitHub Actions, and at night it is the Fixer's worker, making one small fix at a time on a branch.
+- **SonarQube Cloud** gates the code Tirion writes for Nightlight itself: every Tirion build triggers a scan, and the quality gate on `main` is green.
+
+## Watch it work
+
+- Start a night: **Actions → Night Shift → Run workflow** (two 3¼-hour shifts, about 6.5 hours)
+- Pull-the-plug test locally: `./scripts/pull-the-plug.sh` (kills the crew mid-fix, restarts it, prints the lines that prove it resumed)
+- Read the night: `runs/<run-id>/run.log` and `runs/<run-id>/MORNING_REPORT.md`
 
 ## The crew and how work is handed off
 
@@ -254,3 +292,5 @@ Unit tests cover triage rules, atomic file helpers, the JSONL log writer and hea
 ## How Tirion was used
 
 Tirion wrote this code through headless sessions whose prompts live in `docs/tirion-prompts/` and whose logs live in `docs/tirion-sessions/`.
+
+The builds ran on GitHub Actions through `.github/workflows/tirion-build.yml`: it installs Tirion, stores the model key with `tirion auth set`, runs `tirion --mode build --prompt @<prompt file>` headless, saves the session log, and commits the result. Each prompt after the first came from testing the previous build: real dry runs, attack tests (SIGKILL mid-fix, a hung Tirion, two processes on one run, a damaged checkpoint file) and SonarQube findings. The GitHub Actions workflows and this overview section were written by hand; the application code, tests, demo site and the rest of this README were written by Tirion.
