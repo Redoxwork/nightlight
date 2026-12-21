@@ -159,3 +159,6 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# local run output (Night Shift commits its own logs with git add -f)
+/runs/
