@@ -13,7 +13,7 @@ Reference: the installed packages in node_modules/@future-agi/omega-core (read i
 - Add scripts/pull-the-plug.sh: starts a --dry-run run against sites.example.json, kills it with SIGKILL after N seconds, restarts it, and prints the run.log lines that prove it resumed from the last saved step. Document it in the README.
 
 3. SonarQube CI
-- Add .github/workflows/sonar.yml: on push to main and on pull requests, run npm ci, npm run lint, npm run coverage, then SonarSource/sonarqube-scan-action (latest major) with SONAR_TOKEN from secrets and SONAR_HOST_URL https://sonarcloud.io. Use Node 22.
+- .github/workflows/sonar.yml already exists (lint, coverage, SonarQube scan). Do not edit anything under .github/. Make sure npm run lint and npm run coverage pass so that workflow stays green.
 
 4. Tests and quality
 - Raise coverage on src/scout.js (mock Playwright and fetch instead of launching a browser) and on the new Omega wiring. Target at least 85% line coverage overall and keep all tests passing.
