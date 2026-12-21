@@ -1,0 +1,160 @@
+tirion: session sess_2bfa580704d32d6b
+tool: shell, ls -la && find src test scripts docs .nightlight -type f 2>/dev/null | sort && cat package.json
+tool: read_slice, README.md
+tool: shell, ls node_modules/@future-agi/omega-core 2>/dev/null && ls node_modules/@future-agi/omega-core/dist 2>/dev/null | head -50
+tool: shell, ls node_modules/@future-agi/omega-core 2>/dev/null && ls node_modules/@future-agi/omega-core/dist 2>/dev/null | head -50, failed: exit 2
+permission: shell, allowed once by --allow-network
+tool: shell, npm install 2>&1 | tail -20
+tool: shell, for f in src/*.js; do echo "=== $f ==="; cat "$f"; done
+tool: shell, git status --short && git log --oneline -5 && cat .github/workflows/sonar.yml && cat eslint.config.js && cat sonar-project.properties && cat .gitignore
+tool: read_slice
+tool: shell, ls node_modules/@future-agi/omega-core node_modules/@future-agi/omega-core/dist && cat node_modules/@future-agi/omega-core/README.md | head -200
+tool: shell, ls node_modules/@future-agi/omega-core/dist | grep -E '^(framework|workflow|runs|durable|index|workflow-durable|run-store|store)' ; ls node_modules/@future-agi/omega-core/dist | wc -l; cat node_modules/@future-agi/omega-core/package.json | head -60
+tool: read_slice
+tool: read_slice
+tool: shell, grep -rn "defineWorkflow\|toolStep\|agentStep\|DurableRunController\|DurableRunWorker\|FileDurableRunStore" node_modules/@future-agi/omega-core/dist/*.d.ts | head -80
+tool: shell, npm run lint 2>&1 | tail -20; npm test 2>&1 | tail -20
+tool: shell, wc -l node_modules/@future-agi/omega-core/dist/{framework,workflow,runs,index}.d.ts; grep -n "OmegaWorkflowStep\|OmegaWorkflow\b\|OmegaWorkflowOptions\|stepDefaults\|WorkflowRun\|runWorkflow\|createWorkflowRunner\|WorkflowRunner" node_modules/@future-agi/omega-core/dist/framework.d.ts | head -100
+tool: read_slice, node_modules/@future-agi/omega-core/dist/runs.d.ts
+tool: read_slice, node_modules/@future-agi/omega-core/dist/framework.d.ts
+tool: read_slice, node_modules/@future-agi/omega-core/dist/workflow.d.ts
+tool: shell, grep -n "DurableRunController\|FileDurableRunStore\|defineWorkflow\|toolStep\|agentStep\|runWorkflow\|AgentWorkflowRunner\|OmegaRuntime" node_modules/@future-agi/omega-core/README.md | head -60; grep -n "runWorkflow\|AgentWorkflowRunner\|OmegaApp\|OmegaRuntime\|createWorkflowRunner" node_modules/@future-agi/omega-sdk/dist/*.d.ts | head -60
+tool: shell, grep -n "toolStep\|agentStep\|defineWorkflow\|inputStep\|outputStep" node_modules/@future-agi/omega-core/dist/framework.js | head -40; grep -n "class .*Workflow.*Runner\|runWorkflow\|class OmegaApp\|createApp\|function create" node_modules/@future-agi/omega-core/dist/framework.js | head -40
+tool: shell, grep -rn "FileDurableRunStore\|DurableRunController" node_modules/@future-agi/omega-core/dist/*.js | grep -v "runs.js" | head -40; grep -n "class AgentWorkflowRunner" node_modules/@future-agi/omega-core/dist/*.d.ts; grep -n "async run(\|resume(" node_modules/@future-agi/omega-core/dist/workflow.d.ts | head -20; sed -n '1,160p' node_modules/@future-agi/omega-core/dist/index.d.ts
+tool: read_slice, node_modules/@future-agi/omega-core/dist/framework.js
+tool: shell, sed -n '500,700p' node_modules/@future-agi/omega-core/dist/workflow.d.ts
+tool: shell, cat node_modules/@future-agi/omega-sdk/dist/index.d.ts; ls node_modules/@future-agi/omega-sdk/dist; grep -n "export.*runWorkflow\|runWorkflow\|createOmega\|OmegaApp" node_modules/@future-agi/omega-core/dist/index.d.ts | tail -30; grep -n "abstract.*run(\|run(agent\|OmegaRuntime" node_modules/@future-agi/omega-core/dist/runtime.d.ts | head -50
+tool: shell, grep -rn "defineWorkflow\|agentStep\|toolStep\|DurableRunController\|FileDurableRunStore" node_modules/@future-agi/omega-sdk node_modules/@future-agi/omega-memory 2>/dev/null | head -30; grep -n "binary\|graph\|workflow" node_modules/@future-agi/omega-core/dist/runtime.d.ts | head -40
+tool: shell, sed -n '1,140p' docs/tirion-sessions/20261221T120415Z-02-omega-runtime.txt; cat docs/tirion-prompts/01-build.md | head -80
+tool: shell, grep -n "executeClaim\|async dispatch\|runtime.run\|checkpoint(" node_modules/@future-agi/omega-core/dist/runs.js | head -60; sed -n '1000,1250p' node_modules/@future-agi/omega-core/dist/runs.js
+tool: shell, grep -n "interface ToolDefinition\|type ToolDefinition\|interface ToolHandler\|interface AgentSpec\|interface RunInput\|interface RunOutput" node_modules/@future-agi/omega-core/dist/types.d.ts | head -20; sed -n '1,180p' node_modules/@future-agi/omega-core/dist/types.d.ts
+tool: shell, grep -n "function normalizeAgentLike\|function normalizeWorkflowStep\|function nodeConfig\|function workflowNode\|function workflowStepNode" node_modules/@future-agi/omega-core/dist/framework.js; sed -n '4700,4820p' node_modules/@future-agi/omega-core/dist/framework.js; grep -n "node.kind === \"tool\"\|case \"tool\"\|toolResult" node_modules/@future-agi/omega-core/dist/workflow.js | head -40
+tool: shell, sed -n '529,690p' node_modules/@future-agi/omega-core/dist/runs.js
+tool: shell, sed -n '2031,2175p' node_modules/@future-agi/omega-core/dist/workflow.js; sed -n '1871,1980p' node_modules/@future-agi/omega-core/dist/types.d.ts; sed -n '993,1080p' node_modules/@future-agi/omega-core/dist/types.d.ts
+tool: shell, sed -n '3478,3545p' node_modules/@future-agi/omega-core/dist/framework.js; grep -n "function tool(" node_modules/@future-agi/omega-core/dist/framework.js; sed -n '2420,2520p' node_modules/@future-agi/omega-core/dist/framework.js
+tool: shell, grep -rln "AgentWorkflowRunner\|runWorkflow" node_modules/@future-agi/omega-core/dist/*.js | head -30; grep -rn "graph workflow provider\|workflowProvider\|runWorkflow(" node_modules/@future-agi/omega-core/dist/*.js | head -40
+tool: shell, grep -rn "DurableRunWorker\|DurableRunController" node_modules/@future-agi/omega-core/README.md | head; grep -rn "durable run\|DurableRun" node_modules/@future-agi/omega-core/dist/framework.d.ts | head -30; grep -n "workflowRunner(" node_modules/@future-agi/omega-core/dist/framework.js | head
+tool: shell, grep -n "durableRun\|DurableRun" node_modules/@future-agi/omega-core/dist/framework.js | head -40; grep -n "durableRun\|DurableRun" node_modules/@future-agi/omega-core/dist/framework.d.ts | head -40
+tool: shell, grep -n "this\.runtime\." node_modules/@future-agi/omega-core/dist/runs.js | head -60
+permission: shell, allowed once by --allow-network
+tool: shell, curl -sL --max-time 15 https://raw.githubusercontent.com/future-agi/omega/main/examples/cookbook/39-crash-safe-workflow/README.md | head -120; echo "---"; curl -sL --max-time 15 https://raw.githubusercontent.com/future-agi/omega/main/examples/cookbook/41-nightly-scheduled-agent/README.md | head -80
+permission: shell, allowed once by --allow-network
+tool: shell, curl -sL --max-time 20 https://raw.githubusercontent.com/future-agi/omega/main/examples/cookbook/39-crash-safe-workflow/index.mjs | head -260
+permission: shell, allowed once by --allow-network
+tool: shell, curl -sL --max-time 20 https://raw.githubusercontent.com/future-agi/omega/main/examples/cookbook/45-triage-desk/README.md | head -120; echo ===; curl -sL --max-time 20 https://raw.githubusercontent.com/future-agi/omega/main/examples/cookbook/52-coding-agent-cli/README.md | head -120
+permission: shell, allowed once by --allow-network
+tool: shell, curl -sL --max-time 20 https://raw.githubusercontent.com/future-agi/omega/main/docs/public-docs/how-to/workflows/save-checkpoints-to-your-own-store.md | head -180
+permission: shell, allowed once by --allow-network
+tool: shell, curl -sL --max-time 20 https://api.github.com/repos/future-agi/omega/contents/examples/cookbook | grep '"name"' | head -80
+permission: shell, allowed once by --allow-network
+tool: shell, curl -sL --max-time 20 https://raw.githubusercontent.com/future-agi/omega/main/examples/cookbook/40-background-job-queue/index.mjs | head -220
+permission: shell, allowed once by --allow-network
+tool: shell, curl -sL --max-time 20 https://raw.githubusercontent.com/future-agi/omega/main/examples/cookbook/40-background-job-queue/README.md | head -120
+permission: shell, allowed once by --allow-network
+tool: shell, curl -sL --max-time 20 https://raw.githubusercontent.com/future-agi/omega/main/docs/public-docs/orchestration/durable-runs.md | grep -n "workflow\|Workflow\|runtime\|checkpoint" | head -60
+permission: shell, allowed once by --allow-network
+tool: shell, curl -sL --max-time 20 https://raw.githubusercontent.com/future-agi/omega/main/examples/cookbook/39-crash-safe-workflow/index.mjs | sed -n '120,240p'
+permission: shell, allowed once by --allow-network
+tool: shell, curl -sL --max-time 20 https://raw.githubusercontent.com/future-agi/omega/main/examples/cookbook/45-triage-handoff-desk/README.md | head -100; echo ===; curl -sL --max-time 20 https://raw.githubusercontent.com/future-agi/omega/main/examples/cookbook/52-supervise-cli-subagents/README.md | head -100
+tool: shell, grep -rn "graph workflow provider\|runStoreJournal\|provider.*workflow" node_modules/@future-agi/omega-core/dist/*.js node_modules/@future-agi/omega-core/dist/*.d.ts | head -30; grep -rn "durable-run\|durableRun" node_modules/@future-agi/omega-core/dist/workflow.js | head -30
+permission: shell, allowed once by --allow-network
+tool: shell, curl -sL --max-time 20 "https://api.github.com/search/code?q=DurableRunController+defineWorkflow+repo:future-agi/omega" | head -40
+permission: shell, allowed once by --allow-network
+tool: shell, curl -sL --max-time 20 https://raw.githubusercontent.com/future-agi/omega/main/docs/public-docs/orchestration/durable-runs-options.md | grep -n -i "workflow\|graph" | head -40
+tool: shell, sed -n '1,340p' node_modules/@future-agi/omega-core/dist/runs.js
+tool: shell, sed -n '1,140p' node_modules/@future-agi/omega-core/dist/store-encryption.js; sed -n '340,420p' node_modules/@future-agi/omega-core/dist/runs.js
+tool: shell, sed -n '1360,1530p' node_modules/@future-agi/omega-core/dist/types.d.ts; grep -n "async complete\|function completeDurableRun\|completeRun" node_modules/@future-agi/omega-core/dist/runs.js | head -20; sed -n '690,830p' node_modules/@future-agi/omega-core/dist/runs.js
+tool: shell, sed -n '855,930p' node_modules/@future-agi/omega-core/dist/runs.js
+tool: shell, grep -n "function patchDurableRunRecord\|function checkpointDurableRunRecord\|function parkedDurableRunRecord\|function createDurableRunRecord" node_modules/@future-agi/omega-core/dist/runs.js; sed -n '1320,1480p' node_modules/@future-agi/omega-core/dist/runs.js
+tool: shell, sed -n '827,1005p' node_modules/@future-agi/omega-core/dist/runs.js
+tool: shell, grep -o '"run\.[a-z_]*"' node_modules/@future-agi/omega-core/dist/runs.js | sort -u; grep -n "interface TraceSink\|type TraceEvent\|interface TraceEvent" node_modules/@future-agi/omega-core/dist/tracing.d.ts node_modules/@future-agi/omega-core/dist/types.d.ts | head -20; sed -n '1,120p' node_modules/@future-agi/omega-core/dist/tracing.d.ts
+tool: shell, sed -n '2260,2370p' node_modules/@future-agi/omega-core/dist/types.d.ts
+tool: shell, cat test/store.test.js; cat test/run-log.test.js; cat test/tirion.test.js; cat test/reporter.test.js | head -60; cat test/model.test.js | head -80
+permission: shell, allowed once without asking
+tool: shell, cat sites.example.json; cat .env.example; cat test/config.test.js; cat docs/tirion-prompts/02-omega-runtime.md | wc -l
+permission: allowed once without asking
+warning: a pre-command floor stands down for this call: the recorded permission source decided, not the user, command cat sites.example.json; cat .env.example; cat test/config.test.js; cat docs/tirion-prompts/02-omega-runtime.md | wc -l, floor sensitive_path, authority a remembered permission allows access to every referenced file
+tirion: Access: Write access to the path was granted, and the command ran with it. Affected paths: /home/runner/work/nightlight/nightlight/.env.example.
+tool: shell, npm run coverage 2>&1 | tail -40
+tool: shell, cat node_modules/@future-agi/omega-core/dist/runs-side-effects.js | head -120; grep -n "class ToolRegistry" node_modules/@future-agi/omega-core/dist/*.d.ts | head
+tool: shell, cat node_modules/@future-agi/omega-core/dist/runs-file-input.js; grep -n "function maskedEventErrorText" -A20 node_modules/@future-agi/omega-core/dist/runs-reason.js node_modules/@future-agi/omega-core/dist/runs.js 2>/dev/null | head -40
+tool: shell, grep -rn "function maskedEventErrorText\|maskedEventErrorText =" node_modules/@future-agi/omega-core/dist/*.js | head; grep -n "class ToolRegistry" -A40 node_modules/@future-agi/omega-core/dist/tools.js | head -60
+tool: shell, sed -n '516,532p' node_modules/@future-agi/omega-core/dist/runs.js; grep -n "recordTrace\|events ??" -n node_modules/@future-agi/omega-core/dist/runs.js | head -20; sed -n '430,515p' node_modules/@future-agi/omega-core/dist/runs.js
+tool: shell, grep -n "events" node_modules/@future-agi/omega-core/dist/runs.js | head -40; sed -n '680,760p' node_modules/@future-agi/omega-core/dist/runs.js; sed -n '1480,1540p' node_modules/@future-agi/omega-core/dist/runs.js
+tool: shell, sed -n '1,130p' node_modules/@future-agi/omega-core/dist/runs-lease-fencing.js; grep -n "dispatchWrite" -A30 node_modules/@future-agi/omega-core/dist/runs-lease-fencing.js
+tool: shell, grep -n "function heartbeatWithinStaleThreshold\|function isStaleRunning" -A15 node_modules/@future-agi/omega-core/dist/runs.js node_modules/@future-agi/omega-core/dist/runs-supervision.js
+tool: shell, sed -n '120,175p' node_modules/@future-agi/omega-core/dist/runs-lease-fencing.js; sed -n '120,160p' node_modules/@future-agi/omega-core/dist/runs-lease-fencing.js
+tool: read_slice, sites.example.json
+permission: shell, allowed once without asking
+tool: shell, cat .env.example; cat test/config.test.js; cat docs/tirion-prompts/02-omega-runtime.md | head -5
+permission: allowed once without asking
+warning: a pre-command floor stands down for this call: the recorded permission source decided, not the user, command cat .env.example; cat test/config.test.js; cat docs/tirion-prompts/02-omega-runtime.md | head -5, floor sensitive_path, authority a remembered permission allows access to every referenced file
+tirion: Access: Write access to the path was granted, and the command ran with it. Affected paths: /home/runner/work/nightlight/nightlight/.env.example.
+tool: shell, node --input-type=module -e ' import { defineWorkflow, tool, toolStep, agentStep, FileDurableRunStore, DurableRunController, DurableRunWorker, ToolRegistry } from "@future-agi/omega-core"; const t = tool({ name: "nightlight_scout", description: "Scout", inputSchema: { type: "object", properties: {}, additionalProperties: true }, execute: () => ({ ok: true }) }); const wf = defineWorkflow({ id: "nightlight-crew", name: "Nightlight crew", steps: [ toolStep("scout", t, { description: "Scout: crawl sites." }), agentStep("triage", { id: "triage", name: "Triage", instructions: "Triage findings.", model: "echo", tools: [] }, { description: "Triage: rank." }), toolStep("fixer", tool({ name: "nightlight_fixer", description: "Fixer", inputSchema: { type: "object", properties: {} }, execute: ( …[cut]
+tool: apply_patch, src/crew.js
+tool: apply_patch, src/crew-state.js
+tool: apply_patch, src/units.js
+tool: apply_patch, src/omega.js
+tool: apply_patch, src/omega.js
+tool: write_file, src/runner.js
+tool: apply_patch, src/runner.js
+tool: apply_patch, src/store.js
+tool: shell, npm run lint 2>&1 | tail -60
+tool: shell, node --input-type=module -e ' import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path"; import { runNightlight } from "./src/runner.js"; process.env.OMEGA_STORE_ENCRYPTION = "off"; const rootDir = mkdtempSync(join(tmpdir(), "nl-probe-")); try { writeFileSync(join(rootDir, "sites.json"), JSON.stringify({ sites: [{ name: "Example Site", url: "https://example.com", repo: "https://example.com/site.git" }] })); const auditor = { async scanSite(site) { return { pages: [{ url: "https://example.com/", score: 75, findings: [{ site: site.name, siteSlug: site.slug, pageUrl: "https://example.com/", source: "axe", rule: "image-alt", impact: "serious", selector: "img.hero", html: "<img>" }] }] }; }, async rechec …[cut]
+tool: read_slice, src/runner.js
+tool: read_slice, src/runner.js
+tool: apply_patch, src/runner.js
+tool: shell, node --input-type=module -e ' import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path"; import { runNightlight } from "./src/runner.js"; process.env.OMEGA_STORE_ENCRYPTION = "off"; const rootDir = mkdtempSync(join(tmpdir(), "nl-probe-")); try { writeFileSync(join(rootDir, "sites.json"), JSON.stringify({ sites: [{ name: "Example Site", url: "https://example.com", repo: "https://example.com/site.git" }] })); const auditor = { async scanSite(site) { return { pages: [{ url: "https://example.com/", score: 75, findings: [{ site: site.name, siteSlug: site.slug, pageUrl: "https://example.com/", source: "axe", rule: "image-alt", impact: "serious", selector: "img.hero", html: "<img>" }] }] }; }, async rechec …[cut]
+tool: apply_patch, src/runner.js
+tool: shell, node --input-type=module -e ' import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path"; import { runNightlight } from "./src/runner.js"; process.env.OMEGA_STORE_ENCRYPTION = "off"; const rootDir = mkdtempSync(join(tmpdir(), "nl-probe-")); try { writeFileSync(join(rootDir, "sites.json"), JSON.stringify({ sites: [{ name: "Example Site", url: "https://example.com", repo: "https://example.com/site.git" }] })); const auditor = { async scanSite(site) { return { pages: [{ url: "https://example.com/", score: 75, findings: [{ site: site.name, siteSlug: site.slug, pageUrl: "https://example.com/", source: "axe", rule: "image-alt", impact: "serious", selector: "img.hero", html: "<img>" }] }] }; }, async rechec …[cut]
+tool: shell, node --input-type=module -e ' import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path"; import { runNightlight } from "./src/runner.js"; import { ModelBudgetExceededError } from "./src/model.js"; process.env.OMEGA_STORE_ENCRYPTION = "off"; const rootDir = mkdtempSync(join(tmpdir(), "nl-probe2-")); try { writeFileSync(join(rootDir, "sites.json"), JSON.stringify({ sites: [{ name: "Example Site", url: "https://example.com", repo: "https://example.com/site.git" }] })); const auditor = { async scanSite(site) { return { pages: [{ url: "https://example.com/", score: 75, findings: [ { site: site.name, siteSlug: site.slug, pageUrl: "https://example.com/", source: "axe", rule: "image-alt", impact: "serious", …[cut]
+tool: apply_patch, src/scout.js
+tool: write_file, test/store.test.js
+tool: write_file, test/store.test.js, failed: write_file acts on the whole of test/store.test.js, which needs a read_slice of the file first; seeing its lines in grep matches or shell output, even every line, is not a read of it
+tool: read_slice, test/store.test.js
+tool: write_file, test/store.test.js
+tool: write_file, test/runner.test.js
+tool: apply_patch, test/scout.test.js
+tool: apply_patch, test/scout.test.js
+tool: apply_patch, test/crew.test.js
+tool: apply_patch, test/crew.test.js
+tool: read_slice, test/crew.test.js
+tool: shell, sed -n '1,180p' node_modules/@future-agi/omega-core/dist/file-store-lock.js
+tool: shell, npm test 2>&1 | tail -120
+tool: shell, npm test 2>&1 | grep -A25 -E "^not ok" | head -120
+tool: apply_patch, test/crew.test.js
+tool: shell, node --test test/crew.test.js 2>&1 | grep -E "DEBUG|not ok|Omega step|resumed|active|records" | head -80
+tool: shell, node --test test/crew.test.js 2>&1 | sed -n '/DEBUG active/,/not ok 3/p' | head -80
+tool: apply_patch, test/crew.test.js
+tool: shell, node --test test/crew.test.js 2>&1 | sed -n '/DEBUG active/,/not ok 3/p' | head -100
+tool: shell, node --input-type=module -e ' import { createFindingId } from "./src/findings.js"; for (const sel of ["img.one","img.two"]) console.log(sel, createFindingId("example-site", { pageUrl:"https://example.com/", rule:"image-alt", selector:sel, html:"<img>" })); '
+tool: apply_patch, test/crew.test.js
+tool: shell, node --test test/crew.test.js 2>&1 | sed -n '/DEBUG findings/,/not ok 3/p' | head -100
+tool: apply_patch, test/crew.test.js
+tool: shell, node --test test/crew.test.js 2>&1 | sed -n '/DEBUG records/,/DEBUG findings/p' | head -60
+tool: apply_patch, test/crew.test.js
+tool: apply_patch, test/scout.test.js
+tool: shell, npm test 2>&1 | tail -60
+tool: shell, npm run coverage 2>&1 | tail -45
+tool: apply_patch, scripts/pull-the-plug.sh
+tool: write_file, README.md
+tool: shell, chmod +x scripts/pull-the-plug.sh && bash -n scripts/pull-the-plug.sh && npm run lint 2>&1 | tail -40 && grep -rn "DEBUG\|console.error" test/crew.test.js || true && grep -rn "CheckpointStore" src test README.md || true
+tool: apply_patch, src/units.js
+tool: shell, ls -d ~/.cache/ms-playwright/* 2>/dev/null || echo "no playwright browsers"; git status --short
+tool: shell, npm run lint && npm run coverage 2>&1 | tail -35
+Implemented the Omega runtime migration and supporting work:
+
+- **Crew workflow** in `src/crew.js`: defines `scout`, `triage`, `fixer`, `gatekeeper`, and `report` via `defineWorkflow`, using deterministic `toolStep`s and `agentStep` only for triage notes and the report summary.
+- **Durable execution** in `src/runner.js`, `src/omega.js`, `src/crew-state.js`, `src/units.js`: every step and each queued fix runs through `DurableRunController` + `DurableRunWorker` backed by `FileDurableRunStore` at `.nightlight/omega/runs.json`. Per-finding state is reconstructed from succeeded Omega records; `CheckpointStore` was removed.
+- **Run logging**: `runs/<run-id>/run.log` now records Omega step `start`, `finish`, `retry`, `failed`, and `resume` lines plus `resumed from step N` on recovery.
+- **Crash test script**: added `scripts/pull-the-plug.sh` (SIGKILL + restart + resume log output) and documented it in the README.
+- **README**: added Architecture diagram, Omega features used, updated durability/pull-the-plug instructions, and the requested “How Tirion was used” section.
+- **Tests**: added crew/workflow/trace/crash-resume tests and expanded `src/scout.js` coverage with injected axe/fetch mocks via `auditPage`. Test count is now 60.
+
+Verification:
+- `npm run lint` passes.
+- `npm run coverage` passes with **96.47% line coverage overall** and **96.98% on `src/scout.js`**.
+- `scripts/pull-the-plug.sh` passed `bash -n`; an end-to-end run was not possible here because Playwright Chromium browsers are not installed in this environment.
+- No git commits were created.
+tirion: Waiting for the memory pass to end; ctrl+c stops waiting and closes the session
+tirion: completed in 8m 19s, 120 tool calls, 9 incomplete, 31 files, deepseek/deepseek-v4.1-flash-1214, 16,832,017 input and 117,520 output tokens, $0.35, session sess_2bfa580704d32d6b

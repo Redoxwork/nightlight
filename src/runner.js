@@ -1,30 +1,33 @@
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { createFindingId, fingerprintFinding } from "./findings.js";
-import { applyFix } from "./fixer.js";
-import { gateFix } from "./gatekeeper.js";
 import {
   DEFAULT_HEARTBEAT_MS,
   DEFAULT_MAX_MODEL_CALLS,
-  DEFAULT_TIRION_TIMEOUT_MS,
   MAX_PAGES
 } from "./config.js";
-import { branchNameFor, pushBranch, targetDirFor } from "./git.js";
-import { rememberRun } from "./memory.js";
-import { applyModelUsage, createModelClient, isModelBudgetExceeded } from "./model.js";
+import { createCrewWorkflow, crewNodeDescriptions, CREW_STEP_ROLES } from "./crew.js";
 import {
-  buildReportData,
-  buildSummaryPrompt,
-  fallbackSummary,
-  writeReports
-} from "./reporter.js";
+  buildRunConfig,
+  createInitialState,
+  nextCrewUnit,
+  nightlightMeta,
+  replayCrewRun
+} from "./crew-state.js";
+import { createModelClient } from "./model.js";
+import {
+  createCrewController,
+  createCrewRuntime,
+  createCrewWorker,
+  createRunTraceSink,
+  isBudgetExhaustedError,
+  markBudgetPaused,
+  openDurableStore
+} from "./omega.js";
 import { RunLog } from "./run-log.js";
 import { createBrowserAuditor } from "./scout.js";
 import { loadSites } from "./sites.js";
-import { CheckpointStore, writeJsonAtomic } from "./store.js";
-import { triageFindings } from "./triage.js";
-
-const AGENT_TAGS = new Set(["scout", "triage", "fixer", "gatekeeper", "report"]);
+import { writeJsonAtomic } from "./store.js";
+import { createCrewUnitContext } from "./units.js";
 
 function activePointerPath(rootDir) {
   return join(rootDir, ".nightlight", "active-run.json");
@@ -54,7 +57,7 @@ function clearActiveRun(rootDir) {
 }
 
 function createRunId(rootDir, now) {
-  const base = now.toISOString().replace(/[:.]/g, "-");
+  const base = now().toISOString().replace(/[:.]/g, "-");
   let runId = base;
   let suffix = 2;
   while (existsSync(join(rootDir, "runs", runId))) {
@@ -64,101 +67,179 @@ function createRunId(rootDir, now) {
   return runId;
 }
 
-function createState({ runId, sites, options, now }) {
-  const createdAt = now().toISOString();
-  const runDate = createdAt.slice(0, 10);
-  const siteMap = {};
-  for (const site of sites) {
-    siteMap[site.slug] = {
-      ...site,
-      branch: branchNameFor(site, runDate),
-      phase: "pending",
-      pages: {},
-      findings: [],
-      triageNote: null,
-      pushError: null,
-      pushed: false,
-      error: null
-    };
+async function recordsForRun(store, runId) {
+  const records = await store.list();
+  return records.filter((record) => nightlightMeta(record)?.runId === runId);
+}
+
+async function resolveRunId({ store, rootDir, explicitRunId, now }) {
+  if (explicitRunId) return explicitRunId;
+  const activeRunId = readActiveRunId(rootDir);
+  if (!activeRunId) return createRunId(rootDir, now);
+  const records = await recordsForRun(store, activeRunId);
+  if (records.length === 0) return createRunId(rootDir, now);
+  const replay = replayCrewRun({ records, runId: activeRunId, now });
+  if (replay.state && !replay.state.reportWritten) return activeRunId;
+  clearActiveRun(rootDir);
+  return createRunId(rootDir, now);
+}
+
+async function loadOrCreateState({ store, runId, options, sitesPath, now }) {
+  const records = await recordsForRun(store, runId);
+  if (records.length > 0) {
+    const replay = replayCrewRun({ records, runId, now });
+    if (replay.state) {
+      return { state: replay.state, resumed: true };
+    }
   }
+  const sites = loadSites(sitesPath);
+  const createdAt = now().toISOString();
+  const state = createInitialState({ runId, sites, options, createdAt });
+  return { state, resumed: false };
+}
+
+function unitMetaFor(state, unit) {
   return {
-    version: 1,
-    runId,
-    status: "running",
-    dryRun: Boolean(options.dryRun),
-    modelSpec: options.modelSpec ?? "echo",
-    maxModelCalls: options.maxModelCalls ?? DEFAULT_MAX_MODEL_CALLS,
-    createdAt,
-    updatedAt: createdAt,
-    startedAt: createdAt,
-    finishedAt: null,
-    stepCount: 0,
-    modelCalls: 0,
-    inputTokens: 0,
-    outputTokens: 0,
-    estimatedCostUsd: 0,
-    sitesConfig: sites,
-    sites: siteMap,
-    reportWritten: false,
-    reportSummary: "",
-    paused: null
+    ...unit,
+    runId: state.runId,
+    runConfig: buildRunConfig(state)
   };
 }
 
-function openRun({ rootDir, runId, options, sitesPath, now }) {
-  let targetRunId = runId;
-  let resumed = false;
-  if (!targetRunId) {
-    const activeRunId = readActiveRunId(rootDir);
-    if (activeRunId) {
-      const activeStore = new CheckpointStore(join(rootDir, "runs", activeRunId, "checkpoint.json"));
-      const activeState = activeStore.load();
-      if (activeState && activeState.status !== "complete") {
-        targetRunId = activeRunId;
-        resumed = true;
-      }
-    }
-  }
-  if (!targetRunId) targetRunId = createRunId(rootDir, now());
-  const runDir = join(rootDir, "runs", targetRunId);
-  const store = new CheckpointStore(join(runDir, "checkpoint.json"));
-  let state = store.load();
-  if (state) {
-    resumed = true;
-  } else {
-    const sites = loadSites(sitesPath);
-    state = createState({ runId: targetRunId, sites, options, now });
-    store.save(state);
-    writeActiveRun(rootDir, targetRunId, now().toISOString());
-  }
-  const existingLastStep = RunLog.lastStep(join(runDir, "run.log"));
-  const runLog = new RunLog({
-    filePath: join(runDir, "run.log"),
-    step: Math.max(state.stepCount ?? 0, existingLastStep),
-    now
+function agentSpecFor(meta, descriptions) {
+  return {
+    id: `nightlight-${meta.step}`,
+    name: `Nightlight ${meta.step}`,
+    instructions: descriptions[meta.step] ?? CREW_STEP_ROLES[meta.step] ?? meta.description,
+    model: meta.runConfig?.modelSpec ?? "echo"
+  };
+}
+
+async function submitUnitRecord(controller, units, meta, descriptions) {
+  const input = { input: meta.description, metadata: { nightlight: meta } };
+  const record = await controller.submit(agentSpecFor(meta, descriptions), input, {
+    metadata: { nightlight: meta }
   });
-  state.stepCount = runLog.step;
-  if (state.status === "complete") {
-    return { state, store, runLog, runDir, resumed, alreadyComplete: true };
-  }
-  state.status = "running";
-  state.paused = null;
-  state.maxModelCalls = options.maxModelCalls ?? state.maxModelCalls;
-  state.updatedAt = now().toISOString();
-  return { state, store, runLog, runDir, resumed, alreadyComplete: false };
+  units.set(record.id, meta);
+  return record;
 }
 
-function agentForActivity(activity) {
-  const tag = String(activity).split(" ")[0];
-  return AGENT_TAGS.has(tag) ? tag : "system";
+async function drainTarget({ worker, store, targetId }) {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const current = await store.get(targetId);
+    if (current && ["succeeded", "failed", "cancelled"].includes(current.status)) return current;
+    await worker.run();
+  }
+  return store.get(targetId);
 }
 
-function countStatuses(findings) {
-  const counts = { fixed: 0, rejected: 0, blocked: 0, skipped: 0 };
-  for (const finding of findings) {
-    if (Object.hasOwn(counts, finding.status)) counts[finding.status] += 1;
+async function runNextOmegaUnit({ controller, worker, store, units, meta, existing, runLog, descriptions }) {
+  if (existing?.status === "paused") {
+    units.set(existing.id, meta);
+    runLog.append({ agent: meta.step, description: `resume ${meta.description} after pause` });
+    return controller.resume(existing.id);
   }
-  return counts;
+  let target = existing;
+  if (target) {
+    units.set(target.id, meta);
+  } else {
+    target = await submitUnitRecord(controller, units, meta, descriptions);
+  }
+  await worker.run();
+  return drainTarget({ worker, store, targetId: target.id });
+}
+
+async function pauseRun({ store, record, meta, state, runLog, runDir, now }) {
+  const message = record.error ?? "Model call budget exhausted";
+  await markBudgetPaused(store, record);
+  runLog.append({
+    agent: meta.step,
+    description: `paused: ${message} at ${meta.activity ?? meta.description}`
+  });
+  return {
+    status: "paused",
+    runId: state.runId,
+    reportDir: runDir,
+    paused: {
+      reason: "model-budget",
+      message,
+      at: meta.activity ?? meta.description,
+      atTime: now().toISOString(),
+      modelCalls: state.modelCalls,
+      maxModelCalls: state.maxModelCalls
+    }
+  };
+}
+
+function buildRunContext({ options, env, rootDir, runDir, state, auditor, modelClient, runLog, now }) {
+  return createCrewUnitContext({
+    rootDir,
+    runDir,
+    env,
+    options,
+    now,
+    state,
+    auditor,
+    modelClient,
+    runLog
+  });
+}
+
+function createModelForRun({ options, env, state }) {
+  return (
+    options.modelClient ??
+    createModelClient({
+      modelSpec: state.modelSpec,
+      maxCalls: state.maxModelCalls,
+      used: state.modelCalls ?? 0,
+      env
+    })
+  );
+}
+
+async function executeCrewLoop({
+  store,
+  runDir,
+  runId,
+  initial,
+  context,
+  controller,
+  worker,
+  units,
+  runLog,
+  descriptions,
+  activity,
+  now
+}) {
+  for (;;) {
+    const records = await recordsForRun(store, runId);
+    const replay =
+      records.length === 0
+        ? { state: initial, activeByUnit: new Map() }
+        : replayCrewRun({ records, runId, now });
+    if (!replay.state) throw new Error(`Omega store has no state for run ${runId}`);
+    const unit = nextCrewUnit(replay.state);
+    if (!unit) return { status: "complete", runId, reportDir: runDir, state: replay.state };
+    const existing = replay.activeByUnit.get(unit.unitKey);
+    const meta = existing ? nightlightMeta(existing) : unitMetaFor(replay.state, unit);
+    context.state = replay.state;
+    activity.current = meta.activity ?? meta.description;
+    const record = await runNextOmegaUnit({
+      controller,
+      worker,
+      store,
+      units,
+      meta,
+      existing,
+      runLog,
+      descriptions
+    });
+    if (record.status === "succeeded") continue;
+    if (record.status === "failed" && isBudgetExhaustedError(record.error)) {
+      return pauseRun({ store, record, meta, state: replay.state, runLog, runDir, now });
+    }
+    throw new Error(`Omega step ${meta.step} ended ${record.status}: ${record.error ?? "unknown error"}`);
+  }
 }
 
 export async function runNightlight(options = {}) {
@@ -167,313 +248,87 @@ export async function runNightlight(options = {}) {
   const rootDir = options.rootDir ?? process.cwd();
   const sitesPath = options.sitesPath ?? join(rootDir, "sites.json");
   const maxPages = options.maxPages ?? MAX_PAGES;
-  const o = {
+  const runOptions = {
     dryRun: options.dryRun ?? false,
     modelSpec: options.modelSpec ?? "echo",
     maxModelCalls: options.maxModelCalls ?? DEFAULT_MAX_MODEL_CALLS
   };
-  const { state, store, runLog, runDir, resumed, alreadyComplete } = openRun({
+  const store = openDurableStore(rootDir);
+  const runId = await resolveRunId({
+    store,
     rootDir,
-    runId: options.runId ?? null,
-    options: o,
-    sitesPath,
+    explicitRunId: options.runId ?? null,
     now
   });
-  if (alreadyComplete) {
-    return { status: "complete", runId: state.runId, reportDir: runDir, alreadyComplete: true };
+  const runDir = join(rootDir, "runs", runId);
+  const loaded = await loadOrCreateState({ store, runId, options: runOptions, sitesPath, now });
+  const state = loaded.state;
+  if (state.reportWritten) {
+    return { status: "complete", runId, reportDir: runDir, alreadyComplete: true };
   }
+  const runLog = new RunLog({ filePath: join(runDir, "run.log"), now });
+  state.status = "running";
+  state.maxModelCalls = options.maxModelCalls ?? state.maxModelCalls;
+  const resumed = loaded.resumed;
+  if (resumed) {
+    runLog.append({
+      agent: "system",
+      description: `resumed from step ${runLog.step} (run ${runId})`
+    });
+  }
+  writeActiveRun(rootDir, runId, now().toISOString());
+  const descriptions = crewNodeDescriptions(createCrewWorkflow({ modelSpec: state.modelSpec }));
   const auditor = options.auditor ?? createBrowserAuditor({ maxPages });
-  const tirionRunner = options.tirionRunner;
-  const modelClient =
-    options.modelClient ??
-    createModelClient({
-      modelSpec: state.modelSpec,
-      maxCalls: state.maxModelCalls,
-      used: state.modelCalls ?? 0,
-      env
-    });
-  let currentActivity = "starting";
-
-  const record = (agent, description) => {
-    const entry = runLog.append({ agent, description });
-    state.stepCount = entry.step;
-    state.updatedAt = now().toISOString();
-    store.save(state);
-    return entry;
-  };
-
-  const askModel = async ({ agentName, instructions, input }) => {
-    const result = await modelClient.ask({ agentName, instructions, input });
-    if (result) applyModelUsage(state, result);
-    return result;
-  };
-
-  const scoutSite = async (site) => {
-    currentActivity = `scout ${site.name}`;
-    let scan;
-    try {
-      scan = await auditor.scanSite(site);
-    } catch (err) {
-      site.error = err.message;
-      site.phase = "scanned";
-      record("scout", `scan failed for ${site.name}: ${err.message}`);
-      return;
-    }
-    const findings = [];
-    for (const page of scan.pages ?? []) {
-      const pageFindings = page.findings ?? [];
-      site.pages[page.url] = {
-        score: page.score,
-        initialScore: page.score,
-        findings: pageFindings.map(fingerprintFinding)
-      };
-      for (const finding of pageFindings) {
-        findings.push({
-          ...finding,
-          id: finding.id ?? createFindingId(site.slug, finding),
-          status: "new"
-        });
-      }
-    }
-    site.findings = findings;
-    site.phase = "scanned";
-    record(
-      "scout",
-      `scanned ${Object.keys(site.pages).length} page(s) on ${site.name}: ${findings.length} finding(s)`
-    );
-  };
-
-  const triageSite = async (site) => {
-    currentActivity = `triage ${site.name}`;
-    site.findings = triageFindings(site.findings);
-    const queued = site.findings.filter((finding) => finding.status === "queued").length;
-    const needsHuman = site.findings.filter((finding) => finding.status === "needs-human").length;
-    if (!site.triageNote) {
-      const ruleCounts = {};
-      for (const finding of site.findings) {
-        ruleCounts[finding.rule] = (ruleCounts[finding.rule] ?? 0) + 1;
-      }
-      const response = await askModel({
-        agentName: "Triage",
-        instructions:
-          "You triage accessibility audit findings. Never ask questions. Reply with one short plain-text sentence describing the main risk.",
-        input:
-          `Site ${site.name}: ${queued} safely queued fixes and ${needsHuman} items needing human review. ` +
-          `Rule counts: ${JSON.stringify(ruleCounts)}.`
-      });
-      const note = response?.text?.replace(/\s+/g, " ").trim();
-      site.triageNote =
-        note || `Deterministic rules queued ${queued} finding(s) and left ${needsHuman} for human review.`;
-    }
-    site.phase = "triaged";
-    record(
-      "triage",
-      `ranked ${site.findings.length} finding(s) on ${site.name}: ${queued} queued, ${needsHuman} needs-human`
-    );
-  };
-
-  const gateFinding = async (site, finding) => {
-    const index = finding.fixIndex ?? 0;
-    const total = finding.fixTotal ?? 0;
-    currentActivity = `gatekeeper ${site.name} fix ${index} of ${total}`;
-    const pageState = site.pages[finding.pageUrl] ?? { score: 100, findings: [] };
-    let outcome;
-    try {
-      outcome = await gateFix({
-        finding,
-        pageState,
-        recheck: () => auditor.recheckPage(site, finding.pageUrl),
-        dir: targetDirFor(rootDir, site),
-        dryRun: state.dryRun
-      });
-    } catch (err) {
-      outcome = { kept: false, reason: `gatekeeper error: ${err.message}` };
-    }
-    if (outcome.kept) {
-      finding.status = "fixed";
-      finding.reason = null;
-      site.pages[finding.pageUrl] = {
-        ...pageState,
-        score: outcome.score,
-        findings: outcome.findings
-      };
-      record(
-        "gatekeeper",
-        `kept fix ${index} of ${total}: ${finding.rule} on ${finding.pageUrl} (score ${pageState.score} -> ${outcome.score})`
-      );
-      return;
-    }
-    finding.status = "rejected";
-    finding.reason = outcome.reason;
-    record(
-      "gatekeeper",
-      `rejected fix ${index} of ${total}: ${finding.rule} on ${finding.pageUrl}: ${finding.reason}`
-    );
-  };
-
-  const fixSite = async (site) => {
-    currentActivity = `fixer ${site.name}`;
-    site.phase = "fixing";
-    const queuedTotal = site.findings.filter((finding) => finding.status === "queued").length;
-    if (queuedTotal === 0) {
-      site.phase = "rechecked";
-      record("fixer", `no queued fixes for ${site.name}`);
-      return;
-    }
-    for (;;) {
-      const finding = site.findings.find(
-        (item) => item.status === "queued" || item.status === "awaiting-gate"
-      );
-      if (!finding) break;
-      const index = finding.fixIndex ?? 0;
-      const total = finding.fixTotal ?? queuedTotal;
-      if (finding.status === "awaiting-gate") {
-        await gateFinding(site, finding);
-        continue;
-      }
-      if (state.dryRun) {
-        finding.status = "skipped";
-        finding.reason = "dry-run: skipped Tirion and push";
-        record("fixer", `fix ${index} of ${total}: skipped ${finding.rule} on ${finding.pageUrl} (dry-run)`);
-        continue;
-      }
-      currentActivity = `fixer ${site.name} fix ${index} of ${total}`;
-      const result = await applyFix({
-        rootDir,
-        site,
-        finding,
-        branch: site.branch,
-        tirionBin: options.tirionBin ?? (env.TIRION_BIN?.trim() || "tirion"),
-        tirionTimeoutMs:
-          options.tirionTimeoutMs ??
-          (Number.isFinite(Number(env.TIRION_TIMEOUT_MS)) && Number(env.TIRION_TIMEOUT_MS) > 0
-            ? Number(env.TIRION_TIMEOUT_MS)
-            : DEFAULT_TIRION_TIMEOUT_MS),
-        ...(tirionRunner ? { tirionRunner } : {})
-      });
-      if (!result.ok) {
-        finding.status = result.status ?? "blocked";
-        finding.reason = result.reason;
-        finding.exitCode = result.exitCode ?? null;
-        record(
-          "fixer",
-          `fix ${index} of ${total} blocked: ${finding.rule} on ${finding.pageUrl}: ${finding.reason}`
-        );
-        continue;
-      }
-      finding.status = "awaiting-gate";
-      record(
-        "fixer",
-        `fix ${index} of ${total} applied by Tirion: ${finding.rule} on ${finding.pageUrl}`
-      );
-      await gateFinding(site, finding);
-    }
-    if (!state.dryRun && !site.pushed && site.findings.some((finding) => finding.status === "fixed")) {
-      currentActivity = `push ${site.name}`;
-      const pushed = pushBranch(targetDirFor(rootDir, site), site.branch);
-      if (pushed.ok) {
-        site.pushed = true;
-        site.pushError = null;
-      } else {
-        site.pushError = pushed.reason;
-      }
-      record(
-        "fixer",
-        pushed.ok
-          ? `pushed branch ${site.branch} for ${site.name}`
-          : `push failed for ${site.name}: ${pushed.reason}`
-      );
-    }
-    site.phase = "rechecked";
-    const counts = countStatuses(site.findings);
-    record(
-      "fixer",
-      `finished ${site.name}: ${counts.fixed} kept, ${counts.rejected} rejected, ${counts.blocked} blocked, ${counts.skipped} skipped`
-    );
-  };
-
-  const writeRunReport = async () => {
-    currentActivity = "report";
-    const sites = Object.values(state.sites);
-    if (!state.reportSummary) {
-      const preview = buildReportData(state, { now: now() });
-      const response = await askModel({
-        agentName: "Reporter",
-        instructions:
-          "You write concise executive summaries for an overnight website audit. Never ask questions. Reply with two short sentences of plain text.",
-        input: buildSummaryPrompt(preview)
-      });
-      const text = response?.text?.replace(/\s+/g, " ").trim();
-      state.reportSummary = text || fallbackSummary(preview);
-    }
-    state.finishedAt = now().toISOString();
-    const entry = runLog.append({
-      agent: "report",
-      description: `writing morning report for ${sites.length} site(s)`
-    });
-    state.stepCount = entry.step;
-    state.updatedAt = now().toISOString();
-    store.save(state);
-    const data = buildReportData(state, { now: now() });
-    writeReports(runDir, data);
-    const memoryResult = await rememberRun({ rootDir, data });
-    state.memoryStored = memoryResult.ok;
-    state.memoryError = memoryResult.error;
-    state.reportWritten = true;
-    state.status = "complete";
-    state.updatedAt = now().toISOString();
-    store.save(state);
-    clearActiveRun(rootDir);
-  };
-
+  const modelClient = createModelForRun({ options, env, state });
+  const context = buildRunContext({
+    options,
+    env,
+    rootDir,
+    runDir,
+    state,
+    auditor,
+    modelClient,
+    runLog,
+    now
+  });
+  const units = new Map();
+  const summaries = new Map();
+  const trace = createRunTraceSink({ runLog, units, summaries });
+  const runtime = createCrewRuntime({ context, trace, summaries });
+  const controller = createCrewController({ runtime, store, trace });
+  const worker = createCrewWorker(controller);
+  const activity = { current: resumed ? "resumed" : "starting" };
   if (options.heartbeatMs !== 0) {
     runLog.startHeartbeat({
       intervalMs: options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS,
-      describe: () => `heartbeat: ${currentActivity}`
+      describe: () => `heartbeat: ${activity.current}`
     });
   }
-
   try {
-    if (resumed) {
-      record("system", `resumed run ${state.runId} from saved step ${state.stepCount}`);
-    }
-    for (const site of Object.values(state.sites)) {
-      if (site.phase === "pending") await scoutSite(site);
-      if (site.phase === "scanned") await triageSite(site);
-      if (site.phase === "triaged" || site.phase === "fixing") await fixSite(site);
-    }
-    if (!state.reportWritten) await writeRunReport();
-    return {
-      status: "complete",
-      runId: state.runId,
-      reportDir: runDir,
-      reportPath: join(runDir, "MORNING_REPORT.html")
-    };
-  } catch (err) {
-    if (!isModelBudgetExceeded(err)) throw err;
-    const message = err.message;
-    const entry = runLog.append({
-      agent: agentForActivity(currentActivity),
-      description: `paused: ${message} at ${currentActivity}`
+    const result = await executeCrewLoop({
+      store,
+      runDir,
+      runId,
+      initial: state,
+      context,
+      controller,
+      worker,
+      units,
+      runLog,
+      descriptions,
+      activity,
+      now
     });
-    state.stepCount = entry.step;
-    state.status = "paused";
-    state.paused = {
-      reason: "model-budget",
-      message,
-      at: currentActivity,
-      atTime: now().toISOString(),
-      modelCalls: state.modelCalls,
-      maxModelCalls: state.maxModelCalls
-    };
-    state.updatedAt = now().toISOString();
-    store.save(state);
-    return {
-      status: "paused",
-      runId: state.runId,
-      reportDir: runDir,
-      paused: state.paused
-    };
+    if (result.status === "complete") {
+      clearActiveRun(rootDir);
+      return {
+        status: "complete",
+        runId,
+        reportDir: runDir,
+        reportPath: join(runDir, "MORNING_REPORT.html")
+      };
+    }
+    return result;
   } finally {
     runLog.stopHeartbeat();
     await auditor.close?.();

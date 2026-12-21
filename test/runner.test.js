@@ -4,8 +4,12 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { replayCrewRun } from "../src/crew-state.js";
 import { ModelBudgetExceededError } from "../src/model.js";
+import { openDurableStore } from "../src/omega.js";
 import { runNightlight } from "../src/runner.js";
+
+process.env.OMEGA_STORE_ENCRYPTION = "off";
 
 function git(cwd, args) {
   const result = spawnSync("git", args, { cwd, encoding: "utf8" });
@@ -87,7 +91,14 @@ function fakeAuditor({ findings, afterFindings = [], afterScore = 100 }) {
   };
 }
 
-test("dry-run pauses cleanly on the model budget and resumes from the saved checkpoint", async () => {
+async function readRun(rootDir, runId) {
+  const store = openDurableStore(rootDir);
+  const records = (await store.list()).filter((record) => record.metadata?.nightlight?.runId === runId);
+  const replay = replayCrewRun({ records, runId, now: () => new Date("2026-12-21T01:00:00.000Z") });
+  return { records, state: replay.state };
+}
+
+test("dry-run pauses cleanly on the model budget and resumes from the saved durable step", async () => {
   const rootDir = mkdtempSync(join(tmpdir(), "nightlight-runner-"));
   try {
     writeSites(rootDir, { name: "Example Site" });
@@ -120,11 +131,14 @@ test("dry-run pauses cleanly on the model budget and resumes from the saved chec
     assert.equal(paused.status, "paused");
     assert.equal(paused.paused.at, "triage Example Site");
     assert.equal(existsSync(join(rootDir, ".nightlight", "active-run.json")), true);
-    const checkpoint = JSON.parse(
-      readFileSync(join(rootDir, "runs", paused.runId, "checkpoint.json"), "utf8")
+    assert.equal(existsSync(join(rootDir, ".nightlight", "omega", "runs.json")), true);
+
+    const pausedRun = await readRun(rootDir, paused.runId);
+    const pausedTriage = pausedRun.records.find(
+      (record) => record.metadata.nightlight.step === "triage" && record.status === "paused"
     );
-    assert.equal(checkpoint.status, "paused");
-    assert.equal(checkpoint.sites["example-site"].phase, "scanned");
+    assert.ok(pausedTriage, "expected a paused triage durable run record");
+    assert.equal(pausedRun.state.sites["example-site"].phase, "scanned");
 
     const logPath = join(rootDir, "runs", paused.runId, "run.log");
     const firstLog = readFileSync(logPath, "utf8");
@@ -147,19 +161,23 @@ test("dry-run pauses cleanly on the model budget and resumes from the saved chec
     assert.equal(auditState.rechecked, 0);
     assert.equal(existsSync(join(rootDir, ".nightlight", "active-run.json")), false);
     const secondLog = readFileSync(logPath, "utf8");
-    assert.match(secondLog, /"agent":"system".*"description":"resumed run /);
-    const finalCheckpoint = JSON.parse(
-      readFileSync(join(rootDir, "runs", resumed.runId, "checkpoint.json"), "utf8")
-    );
-    assert.equal(finalCheckpoint.status, "complete");
-    const findings = finalCheckpoint.sites["example-site"].findings;
+    assert.match(secondLog, /"agent":"system".*"description":"resumed from step \d+/);
+    assert.match(secondLog, /"description":"start /);
+
+    const finalRun = await readRun(rootDir, resumed.runId);
+    assert.equal(finalRun.state.status, "complete");
+    const findings = finalRun.state.sites["example-site"].findings;
     assert.equal(findings.filter((finding) => finding.status === "skipped").length, 2);
     assert.equal(findings.filter((finding) => finding.status === "needs-human").length, 1);
+    assert.equal(finalRun.state.memoryStored, true);
+    const fixUnits = finalRun.records.filter(
+      (record) => record.metadata.nightlight.step === "fixer" && record.metadata.nightlight.phase === "apply" && record.status === "succeeded"
+    );
+    assert.equal(fixUnits.length, 2);
     const report = readFileSync(join(rootDir, "runs", resumed.runId, "MORNING_REPORT.md"), "utf8");
     assert.match(report, /Skipped \(dry run\)/);
     assert.match(report, /Needs human/);
     assert.match(report, /Estimated cost/);
-    assert.equal(finalCheckpoint.memoryStored, true);
   } finally {
     rmSync(rootDir, { recursive: true, force: true });
   }
@@ -196,15 +214,16 @@ test("live run applies a safe fix through Tirion, gatekeeps it, commits and push
     assert.equal(auditState.rechecked, 1);
     assert.match(tirionPrompt, /Rule: image-alt/);
     assert.match(tirionPrompt, /img\.hero/);
-    const checkpoint = JSON.parse(
-      readFileSync(join(rootDir, "runs", result.runId, "checkpoint.json"), "utf8")
-    );
-    const siteState = checkpoint.sites["example-site"];
+    const { records, state } = await readRun(rootDir, result.runId);
+    const siteState = state.sites["example-site"];
     assert.equal(siteState.pushError, null);
     assert.equal(siteState.pushed, true);
     assert.equal(siteState.findings.find((finding) => finding.rule === "image-alt").status, "fixed");
     assert.equal(siteState.findings.find((finding) => finding.rule === "button-name").status, "needs-human");
     assert.equal(siteState.pages["https://example.com/"].score, 100);
+    const unitKeys = records.filter((record) => record.status === "succeeded").map((record) => record.metadata.nightlight.unitKey);
+    assert.ok(unitKeys.some((key) => key.startsWith("fixer:example-site:")));
+    assert.ok(unitKeys.some((key) => key.startsWith("gatekeeper:example-site:")));
     const targetFile = readFileSync(join(rootDir, ".nightlight", "targets", "example-site", "index.html"), "utf8");
     assert.match(targetFile, /alt="Hero"/);
     const branches = spawnSync("git", ["--git-dir", remoteDir, "branch", "--list"], { encoding: "utf8" });
@@ -212,6 +231,9 @@ test("live run applies a safe fix through Tirion, gatekeeps it, commits and push
     const report = readFileSync(join(rootDir, "runs", result.runId, "MORNING_REPORT.md"), "utf8");
     assert.match(report, /## Fixes kept/);
     assert.match(report, /C \(75\) -> A \(100\)/);
+    const log = readFileSync(join(rootDir, "runs", result.runId, "run.log"), "utf8");
+    assert.match(log, /"description":"start fixer Example Site fix 1 of 1/);
+    assert.match(log, /"description":"finish kept fix 1 of 1/);
   } finally {
     rmSync(rootDir, { recursive: true, force: true });
   }
@@ -244,10 +266,8 @@ test("gatekeeper rejects and reverts a fix that leaves the violation or adds a n
       tirionRunner
     });
     assert.equal(result.status, "complete");
-    const checkpoint = JSON.parse(
-      readFileSync(join(rootDir, "runs", result.runId, "checkpoint.json"), "utf8")
-    );
-    const siteState = checkpoint.sites["example-site"];
+    const { state } = await readRun(rootDir, result.runId);
+    const siteState = state.sites["example-site"];
     const finding = siteState.findings[0];
     assert.equal(finding.status, "rejected");
     assert.match(finding.reason, /still present/);

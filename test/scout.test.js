@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createBrowserAuditor } from "../src/scout.js";
+import { auditPage, createBrowserAuditor } from "../src/scout.js";
 
-function fakeBrowser({ linksByUrl = {}, failUrls = new Set(), statusByUrl = {} } = {}) {
+function fakeBrowser({ linksByUrl = {}, failUrls = new Set(), statusByUrl = {}, failLinkUrls = new Set() } = {}) {
   const state = { visited: [], closedPages: 0, closedBrowsers: 0 };
   let currentUrl = null;
   const page = {
@@ -14,6 +14,7 @@ function fakeBrowser({ linksByUrl = {}, failUrls = new Set(), statusByUrl = {} }
     },
     async $$eval(selector, callback) {
       if (selector !== "a[href]") return [];
+      if (failLinkUrls.has(currentUrl)) throw new Error("link extraction failed");
       return callback((linksByUrl[currentUrl] ?? []).map((href) => ({ href })));
     },
     async close() {
@@ -146,4 +147,133 @@ test("recheckPage skips navigation error handling when page has no response", as
   });
   const result = await auditor.recheckPage(site, "https://example.com/about");
   assert.equal(result.score, 88);
+});
+
+test("recheckPage propagates navigation errors and close is safe before launch", async () => {
+  const { browser } = fakeBrowser({ failUrls: new Set(["https://example.com/down"]) });
+  const idle = createBrowserAuditor({ launch: async () => browser });
+  await idle.close();
+  const auditor = createBrowserAuditor({
+    launch: async () => browser,
+    auditPageFn: async (_page, url) => ({ url, score: 90, findings: [] })
+  });
+  await assert.rejects(() => auditor.recheckPage(site, "https://example.com/down"), /navigation failed/);
+});
+
+test("scanner skips malformed, off-origin and failed-audit links and tolerates link extraction errors", async () => {
+  const { browser } = fakeBrowser({
+    linksByUrl: {
+      "https://example.com/": [
+        "http://[",
+        "mailto:test@example.com",
+        "https://other.example/page",
+        "https://example.com/bad-audit",
+        "https://example.com/good"
+      ]
+    },
+    failLinkUrls: new Set(["https://example.com/good"])
+  });
+  const auditor = createBrowserAuditor({
+    maxPages: 5,
+    launch: async () => browser,
+    auditPageFn: async (_page, url) => {
+      if (url.endsWith("bad-audit")) throw new Error("audit failed");
+      return { url, score: 100, findings: [] };
+    }
+  });
+  const result = await auditor.scanSite(site);
+  assert.deepEqual(
+    result.pages.map((page) => page.url),
+    ["https://example.com/", "https://example.com/good"]
+  );
+});
+
+test("auditPage combines axe violations with broken link, image and unreachable references", async () => {
+  const elements = [
+    { tagName: "A", href: "https://example.com/ok" },
+    { tagName: "A", href: "https://example.com/ok" },
+    { tagName: "A", href: "https://other.example/missing" },
+    { tagName: "A", href: "mailto:test@example.com" },
+    { tagName: "A", href: "http://[" },
+    { tagName: "IMG", src: "https://example.com/broken.png" },
+    { tagName: "A", href: "https://example.com/unreachable" }
+  ];
+  const page = {
+    async $$eval() {
+      return elements.map((element) => ({
+        tag: element.tagName.toLowerCase(),
+        url: element.tagName === "IMG" ? element.src : element.href
+      }));
+    }
+  };
+  const fetched = [];
+  const fetchImpl = async (url) => {
+    fetched.push(url);
+    if (url.includes("unreachable")) throw new Error("network down");
+    const status = url.includes("broken.png") ? 503 : url.includes("missing") ? 404 : 200;
+    let cancelled = false;
+    return {
+      status,
+      body: {
+        cancel() {
+          cancelled = true;
+        }
+      },
+      get cancelled() {
+        return cancelled;
+      }
+    };
+  };
+  const axeBuilder = () => ({
+    async analyze() {
+      return {
+        violations: [
+          {
+            id: "image-alt",
+            impact: "serious",
+            description: "Images must have alternate text",
+            help: "Ensure images have alternate text",
+            helpUrl: "https://example.com/rule",
+            nodes: [
+              {
+                impact: "critical",
+                target: ["img", ".hero"],
+                html: '<img class="hero">',
+                failureSummary: "Add alt"
+              }
+            ]
+          }
+        ]
+      };
+    }
+  });
+  const result = await auditPage(page, "https://example.com/", { site, axeBuilder, fetchImpl });
+  assert.equal(result.url, "https://example.com/");
+  assert.equal(result.score, 70);
+  assert.equal(result.findings.length, 4);
+  const rules = result.findings.map((finding) => finding.rule).sort();
+  assert.deepEqual(rules, ["broken-external-link", "broken-image", "broken-internal-link", "image-alt"]);
+  const image = result.findings.find((finding) => finding.rule === "broken-image");
+  assert.equal(image.isImage, true);
+  assert.equal(image.isInternal, true);
+  assert.match(image.description, /503/);
+  const external = result.findings.find((finding) => finding.rule === "broken-external-link");
+  assert.equal(external.isInternal, false);
+  const unreachable = result.findings.find((finding) => finding.rule === "broken-internal-link");
+  assert.match(unreachable.description, /no response/);
+  assert.equal(fetched.length, 4);
+  assert.ok(result.findings.every((finding) => typeof finding.id === "string" && finding.id.length === 12));
+});
+
+test("auditPage tolerates empty axe results and a page without queryable references", async () => {
+  const page = {
+    async $$eval() {
+      throw new Error("not available");
+    }
+  };
+  const result = await auditPage(page, "https://example.com/", {
+    site,
+    axeBuilder: () => ({ analyze: async () => ({}) })
+  });
+  assert.deepEqual(result, { url: "https://example.com/", score: 100, findings: [] });
 });

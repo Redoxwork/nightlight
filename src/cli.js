@@ -64,7 +64,7 @@ function printResult(result) {
   if (result.status === "paused") {
     const where = result.paused?.at ?? "unknown step";
     console.log(`paused cleanly: ${result.paused?.message ?? "budget exhausted"} at ${where}`);
-    console.log(`checkpoint: ${result.reportDir}/checkpoint.json`);
+    console.log(`durable state: .nightlight/omega/runs.json and ${result.reportDir}/run.log`);
     console.log("raise MAX_MODEL_CALLS and rerun the same command to resume from the saved step.");
     return;
   }

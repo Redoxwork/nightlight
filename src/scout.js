@@ -55,11 +55,11 @@ async function collectPageRefs(page) {
     .catch(() => []);
 }
 
-async function fetchStatus(url) {
+async function fetchStatus(url, fetchImpl = fetch) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REF_TIMEOUT_MS);
   try {
-    const response = await fetch(url, {
+    const response = await fetchImpl(url, {
       method: "GET",
       redirect: "follow",
       signal: controller.signal,
@@ -74,7 +74,7 @@ async function fetchStatus(url) {
   }
 }
 
-async function brokenReferenceFindings(site, pageUrl, refs, origin) {
+async function brokenReferenceFindings(site, pageUrl, refs, origin, { fetchImpl = fetch } = {}) {
   const unique = new Map();
   for (const ref of refs) {
     if (!ref.url) continue;
@@ -93,7 +93,7 @@ async function brokenReferenceFindings(site, pageUrl, refs, origin) {
   for (let index = 0; index < entries.length; index += REF_CHUNK_SIZE) {
     const batch = entries.slice(index, index + REF_CHUNK_SIZE);
     const checked = await Promise.all(
-      batch.map(async (entry) => ({ ...entry, status: await fetchStatus(entry.url) }))
+      batch.map(async (entry) => ({ ...entry, status: await fetchStatus(entry.url, fetchImpl) }))
     );
     for (const entry of checked) {
       if (entry.status > 0 && entry.status < 400) continue;
@@ -121,12 +121,21 @@ async function brokenReferenceFindings(site, pageUrl, refs, origin) {
   return findings;
 }
 
-export async function auditPage(page, url, { site, origin = new URL(site.url).origin } = {}) {
-  const axeResults = await new AxeBuilder({ page }).analyze();
+export async function auditPage(
+  page,
+  url,
+  {
+    site,
+    origin = new URL(site.url).origin,
+    axeBuilder = (target) => new AxeBuilder({ page: target }),
+    fetchImpl = fetch
+  } = {}
+) {
+  const axeResults = await axeBuilder(page).analyze();
   const refs = await collectPageRefs(page);
   const findings = [
     ...axeFindings(site, url, axeResults.violations ?? []),
-    ...(await brokenReferenceFindings(site, url, refs, origin))
+    ...(await brokenReferenceFindings(site, url, refs, origin, { fetchImpl }))
   ].map((finding) => ({ ...finding, id: createFindingId(site.slug, finding) }));
   return { url, score: scoreFindings(findings), findings };
 }

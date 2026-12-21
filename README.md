@@ -4,15 +4,15 @@ Overnight Omega agent crew that audits live websites, fixes safe accessibility a
 
 ## The crew and how work is handed off
 
-Nightlight runs five agents in sequence for every configured site. Every handoff is saved in the run checkpoint, so a killed process resumes from the last completed step.
+Nightlight defines five agents as one Omega workflow (`src/crew.js`, `defineWorkflow`). Each agent is a named workflow step, and each unit of work is persisted by Omega durable runs, so a killed process resumes from the last completed step or queued fix.
 
-1. **Scout** (`src/scout.js`)
+1. **Scout** (`src/scout.js`, `toolStep`)
    - Reads `sites.json` (each site has `name`, `url` and `repo`).
    - Crawls the live site on the same origin, up to 20 pages.
    - Runs axe-core checks through Playwright (`@axe-core/playwright`, Chromium) and checks links and images for broken responses.
-   - Writes findings with a score per page (`100` minus severity penalties) into the run checkpoint and hands them to Triage.
+   - Writes findings with a score per page (`100` minus severity penalties) and hands them to Triage.
 
-2. **Triage** (`src/triage.js`)
+2. **Triage** (`src/triage.js`, `agentStep` for the short note)
    - Ranks findings: queued safe fixes first, then `needs-human`; within each group by severity, rule, page and id.
    - Marks only these safe fixes as `queued`:
      - missing alt text (`image-alt`)
@@ -24,8 +24,8 @@ Nightlight runs five agents in sequence for every configured site. Every handoff
    - Everything else (unknown axe rules, broken external links, broken images) is marked `needs-human` and is never touched.
    - Adds a short model note when a model is available; otherwise uses a deterministic fallback.
 
-3. **Fixer** (`src/fixer.js`, `src/tirion.js`, `src/git.js`)
-   - Takes **one** queued finding at a time, numbered like `fix 7 of 12`.
+3. **Fixer** (`src/fixer.js`, `src/tirion.js`, `src/git.js`, `toolStep`)
+   - Takes **one** queued finding at a time, numbered like `fix 7 of 12`. Every queued fix is its own Omega durable run unit.
    - Clones the target repo under `.nightlight/targets/<site>` and works on branch `nightlight/<site>-<YYYY-MM-DD>`.
    - Runs Tirion headless as the only component allowed to edit target code:
      ```sh
@@ -34,31 +34,75 @@ Nightlight runs five agents in sequence for every configured site. Every handoff
      ```
    - If Tirion is missing, exits non-zero, times out, or exits 0 without changing files, the finding is recorded as `blocked` with the reason; it is never faked.
    - In `--dry-run` mode, Tirion, commits and pushes are skipped and queued findings are recorded as `skipped`.
-
-4. **Gatekeeper** (`src/gatekeeper.js`)
-   - Re-checks the affected page with the same axe/link audit.
-   - Keeps the fix only when the target violation is gone and no new violations appeared. On a keep it commits the change in the target repo.
-   - Otherwise it reverts the target worktree (`git reset --hard HEAD && git clean -fd`) and records the fix as `rejected` with the reason.
    - After a site's fixes are settled, the Fixer pushes the kept branch (unless `--dry-run`); push failures are recorded in the report as a warning.
 
-5. **Reporter** (`src/reporter.js`)
+4. **Gatekeeper** (`src/gatekeeper.js`, `toolStep`)
+   - Re-checks the affected page with the same axe/link audit after each fixed finding.
+   - Keeps the fix only when the target violation is gone and no new violations appeared. On a keep it commits the change in the target repo.
+   - Otherwise it reverts the target worktree (`git reset --hard HEAD && git clean -fd`) and records the fix as `rejected` with the reason.
+
+5. **Reporter** (`src/reporter.js`, `agentStep` for the executive summary)
    - Writes `runs/<run-id>/MORNING_REPORT.md` and a styled `MORNING_REPORT.html`.
    - Includes a grade per site before -> after (A >= 90, B >= 80, C >= 70, D >= 60, F below 60), every kept fix, every rejected or blocked fix with its reason, the needs-human list, dry-run skips, and run stats: duration, steps, model calls and estimated cost.
    - Stores a short run summary in Omega memory (`.nightlight/memory.json`) when possible.
 
+## Architecture
+
+```text
+sites.json
+    |
+    v
++----------------+    findings / scores    +----------------+    ranked findings    +----------------+
+| scout          | ----------------------> | triage         | ---------------------> | fixer          |
+| toolStep       |                         | agentStep      |                        | toolStep       |
+| crawl + axe    |                         | rules + note   |                        | one queued fix |
++----------------+                         +----------------+                        +----------------+
+                                                                                          |  ^
+                                                                     awaiting-gate        |  | next queued
+                                                                                          v  | finding
+                                                                                +----------------+
+                                                                                | gatekeeper     |
+                                                                                | toolStep       |
+                                                                                | keep or revert |
+                                                                                +----------------+
+                                                                                          |
+                                                                                          v  all fixes
++----------------+    report data           +----------------+    summaries / grades   |  settled
+| report         | <---------------------- | state replay   | <------------------------+
+| agentStep      |                         | (Omega records)|
+| MD + HTML      |                         +----------------+
++----------------+
+```
+
+Every arrow carries state stored in Omega durable run records at `.nightlight/omega/runs.json`. A recorded `scout`, `triage`, `fixer`, `gatekeeper` or `report` unit is never run twice; the state for the next unit is rebuilt by replaying the succeeded records in order. Each queued fix has its own `fixer` and `gatekeeper` record, so a kill during `fix 7 of 12` resumes at fix 7.
+
+## Omega features used
+
+- `defineWorkflow`, `toolStep`, `agentStep` and `tool` from `@future-agi/omega-core` define the five-step Nightlight crew. Crawling, git, Tirion calls, gate checks and reporting are deterministic `toolStep`s; only triage notes and the morning report summary use `agentStep` where a model adds value.
+- `DurableRunController` and `DurableRunWorker` execute every workflow step and every queued fix as a durable run unit, recording start, finish, retry and resume events.
+- `FileDurableRunStore` at `.nightlight/omega/runs.json` is the single durable source of truth for step and per-finding state. The old separate `CheckpointStore` was removed.
+- A trace sink on the controller writes readable `start`, `finish`, `retry`, `failed` and `resume` lines to `runs/<run-id>/run.log`.
+- `@future-agi/omega-sdk` `runAgent` with an Omega model provider (`@future-agi/omega-core`) is used for model calls, with the `MAX_MODEL_CALLS` budget guard.
+- `FileMemoryStore` from `@future-agi/omega-memory` stores a short summary of each run.
+
 ## Durability, resume and logging
 
-- After every logged step the full run state is checkpointed atomically (write temp file, `fsync`, rename) to:
+- Each workflow step and each queued fix is a durable run record in:
   ```
-  runs/<run-id>/checkpoint.json
+  .nightlight/omega/runs.json
   ```
-- `.nightlight/active-run.json` points at the active run. Starting Nightlight with no `--run-id` automatically resumes an unfinished checkpoint (including a run paused by the model budget); a completed run clears the pointer and the next start begins a new run.
+  Omega's `FileDurableRunStore` writes records atomically and keeps every checkpoint. A crashed process leaves the in-flight record `running`; the next process recovers it as stale and re-runs only that unit.
+- `.nightlight/active-run.json` points at the active run. Starting Nightlight with no `--run-id` automatically resumes an unfinished run (including a run paused by the model budget); a completed run clears the pointer and the next start begins a new run.
 - `runs/<run-id>/run.log` is an append-only JSONL log. Every line contains:
   ```json
   {"step":7,"timestamp":"2026-12-21T01:23:45.678Z","agent":"fixer","description":"fix 7 of 12 applied by Tirion: image-alt on https://example.com/"}
   ```
-  Agent tags are `scout`, `triage`, `fixer`, `gatekeeper`, `report`, plus `system` for resume and heartbeat entries. A heartbeat entry is appended every 5 minutes (configurable with `HEARTBEAT_INTERVAL_MS`).
-- Findings that are mid-flight when the process is killed resume safely: a `queued` finding restarts Tirion from a clean worktree; an `awaiting-gate` finding goes straight to Gatekeeper.
+  Omega step start, finish, retry and resume events each write one line. Agent tags are `scout`, `triage`, `fixer`, `gatekeeper`, `report`, plus `system` for resume and heartbeat entries. A heartbeat entry is appended every 5 minutes (configurable with `HEARTBEAT_INTERVAL_MS`).
+- When a run is picked up again, `run.log` gains a line such as:
+  ```json
+  {"step":12,"timestamp":"2026-12-21T01:40:00.000Z","agent":"system","description":"resumed from step 11 (run 2026-12-21T01-00-00-000Z)"}
+  ```
+- Findings that are mid-flight when the process is killed resume safely: the interrupted fix is re-run from a clean worktree, and completed fixes already have succeeded durable run records.
 
 ## Setup
 
@@ -92,7 +136,7 @@ Every variable is documented in `.env.example`:
 
 - `OMEGA_MODEL` - model string such as `gemini:gemini-3.5-flash` or `openrouter:google/gemini-3.5-flash` (defaults to Gemini when `GEMINI_API_KEY` is set, otherwise `echo` with no model calls).
 - `GEMINI_API_KEY`, `OPENROUTER_API_KEY` - provider keys.
-- `MAX_MODEL_CALLS` - per-run model-call budget. `0` disables model calls; when the limit is reached Nightlight pauses cleanly, checkpoints the pause location and logs it. Raise the value and rerun to continue.
+- `MAX_MODEL_CALLS` - per-run model-call budget. `0` disables model calls; when the limit is reached Nightlight pauses cleanly, records the paused durable unit and logs it. Raise the value and rerun to continue.
 - `HEARTBEAT_INTERVAL_MS` - heartbeat interval (default `300000`).
 - `TIRION_BIN`, `TIRION_TIMEOUT_MS` - Tirion executable and per-fix timeout.
 - `LOOP_DELAY_MS` - wait between cycles in `--loop` mode.
@@ -119,9 +163,19 @@ npm start -- --run-id 2026-12-21T01-00-00-000Z
 npm start -- --sites sites.example.json
 ```
 
-A completed run exits 0 and prints the report path. A budget pause exits cleanly (0) and prints the checkpoint path and the step where it paused.
+A completed run exits 0 and prints the report path. A budget pause exits cleanly (0) and prints the durable state location and the step where it paused. Raise `MAX_MODEL_CALLS` (or rerun without that limit) to resume from the paused durable unit.
 
 ## Pull-the-plug test
+
+`scripts/pull-the-plug.sh` automates the crash test: it starts a `--dry-run` run against `sites.example.json`, kills it with `SIGKILL` after N seconds, restarts the same run, and prints the `run.log` lines that prove it resumed from the last saved Omega step.
+
+```sh
+chmod +x scripts/pull-the-plug.sh
+./scripts/pull-the-plug.sh 2
+# or: NIGHTLIGHT_PLUG_SECONDS=3 ./scripts/pull-the-plug.sh
+```
+
+The script prints the `run.log` lines matching `resumed from step` and `resume ... after crash`, followed by the log entries from the resume onward. You can also do the same steps by hand:
 
 1. Start a live run (with Tirion available) or a dry run long enough to have several steps:
    ```sh
@@ -130,24 +184,24 @@ A completed run exits 0 and prints the report path. A budget pause exits cleanly
 2. In another terminal, watch the log and note the last saved step:
    ```sh
    tail -f runs/*/run.log
-   # e.g. {"step":9,...,"agent":"fixer","description":"fix 3 of 12 applied by Tirion: ..."}
+   # e.g. {"step":9,...,"agent":"fixer","description":"finish fix 3 of 12 applied by Tirion: ..."}
    ```
 3. Kill the process hard mid-run:
    ```sh
    pkill -9 -f "node src/cli.js"
    ```
-4. Confirm the checkpoint and active pointer still exist:
+4. Confirm the active pointer and durable store still exist:
    ```sh
    cat .nightlight/active-run.json
-   cat runs/*/checkpoint.json | head -30
+   cat .nightlight/omega/runs.json | head -30
    ```
 5. Restart with the same command:
    ```sh
    npm start
    ```
 6. Confirm:
-   - `run.log` gains a `system` entry `resumed run <id> from saved step <n>`.
-   - Already completed scout/triage/kept fixes are not repeated; work continues from the saved step (for example a finding left `awaiting-gate` goes straight to Gatekeeper).
+   - `run.log` gains a `system` entry `resumed from step <n>` and a `resume ... after crash` line for the stale unit.
+   - Already completed scout/triage/kept fixes are not repeated; the in-flight fix resumes from its own durable record, and an `awaiting-gate` finding goes straight to Gatekeeper.
    - The run finishes and writes `runs/<run-id>/MORNING_REPORT.html` and `.md`.
 
 ## Tests, coverage and lint
@@ -158,6 +212,10 @@ npm run coverage  # c8 -> coverage/lcov.info plus text summary
 npm run lint      # ESLint
 ```
 
-Unit tests cover triage rules, the atomic checkpoint store, the JSONL log writer and heartbeats, report grading and rendering, model budget/usage handling, gatekeeper decisions, and runner pause/resume plus fix/reject flows using fake auditors and local git repositories.
+Unit tests cover triage rules, atomic file helpers, the JSONL log writer and heartbeats, report grading and rendering, model budget/usage handling, gatekeeper decisions, the Omega workflow definition and trace logging, crash/resume recovery of an in-flight fix, runner pause/resume plus fix/reject flows using fake auditors and local git repositories, and scout crawling with mocked Playwright/fetch dependencies.
 
 `sonar-project.properties` points SonarQube at `src`, `test` and `coverage/lcov.info`.
+
+## How Tirion was used
+
+Tirion wrote this code through headless sessions whose prompts live in `docs/tirion-prompts/` and whose logs live in `docs/tirion-sessions/`.
