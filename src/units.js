@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_TIRION_TIMEOUT_MS } from "./config.js";
+import { DEFAULT_MAX_TIRION_CALLS, DEFAULT_TIRION_TIMEOUT_MS } from "./config.js";
 import { createFindingId, fingerprintFinding } from "./findings.js";
 import { applyFix, buildPullRequestDescription, buildPullRequestTitle } from "./fixer.js";
 import { gateFix, gateSubdirFix } from "./gatekeeper.js";
@@ -16,7 +16,7 @@ import {
 import { liveUrlForLocalPage, localUrlForPage, startStaticServer } from "./local-site.js";
 import { rememberRun } from "./memory.js";
 import { applyModelUsage } from "./model.js";
-import { loadRegressionWatch, markRegressions, recordKeptFix, saveRegressionWatch } from "./regression-watch.js";
+import { fixKeyFor, loadRegressionWatch, markRegressions, recordKeptFix, saveRegressionWatch } from "./regression-watch.js";
 import { buildReportData, buildSummaryPrompt, fallbackSummary, writeReports } from "./reporter.js";
 import { triageFindings } from "./triage.js";
 import { truncate } from "./util.js";
@@ -206,6 +206,23 @@ async function triageNoteFor(context, site, queued, needsHuman) {
 
 async function runTriage(context, site) {
   site.findings = triageFindings(site.findings);
+  const recoveredKept = new Set(context.state.recoveredKeptKeys ?? []);
+  if (recoveredKept.size > 0) {
+    for (const finding of site.findings) {
+      if (finding.status !== "queued") continue;
+      if (!recoveredKept.has(fixKeyFor(site.slug, finding))) continue;
+      finding.status = "fixed";
+      finding.reason = "already fixed by an earlier fix";
+      finding.triageReason = "already fixed by an earlier fix";
+      delete finding.fixIndex;
+      delete finding.fixTotal;
+    }
+    const queued = site.findings.filter((finding) => finding.status === "queued");
+    queued.forEach((finding, index) => {
+      finding.fixIndex = index + 1;
+      finding.fixTotal = queued.length;
+    });
+  }
   if ((site.mode ?? "fix") === "audit-only") {
     for (const finding of site.findings) {
       if (finding.status !== "queued") continue;
@@ -244,6 +261,43 @@ async function runFixerApply(context, meta, site, finding) {
       summary: `fix ${index} of ${total}: skipped ${finding.rule} on ${finding.pageUrl} (dry-run)`
     };
   }
+  const earlierFixed = site.findings.some(
+    (item) => item.id !== finding.id && item.pageUrl === finding.pageUrl && item.status === "fixed"
+  );
+  if (earlierFixed) {
+    let stillPresent;
+    const pageFindings = site.pages?.[finding.pageUrl]?.findings;
+    if (site.subdir && Array.isArray(pageFindings)) {
+      stillPresent = pageFindings.includes(fingerprintFinding(finding));
+    } else {
+      try {
+        const recheck = await context.auditor.recheckPage(site, finding.pageUrl);
+        const fingerprints = (recheck?.findings ?? []).map(fingerprintFinding);
+        stillPresent = fingerprints.includes(fingerprintFinding(finding));
+      } catch {
+        stillPresent = Array.isArray(pageFindings) ? pageFindings.includes(fingerprintFinding(finding)) : true;
+      }
+    }
+    if (!stillPresent) {
+      return {
+        findingId: finding.id,
+        status: "fixed",
+        reason: "already fixed by an earlier fix",
+        alreadyFixed: true,
+        summary: `fix ${index} of ${total}: already fixed by an earlier fix: ${finding.rule} on ${finding.pageUrl}`
+      };
+    }
+  }
+  const maxTirionCalls = context.state.maxTirionCalls ?? DEFAULT_MAX_TIRION_CALLS;
+  const tirionCalls = context.state.tirionCalls ?? 0;
+  if (maxTirionCalls <= 0 || tirionCalls >= maxTirionCalls) {
+    return {
+      findingId: finding.id,
+      status: "deferred",
+      reason: "Tirion budget reached",
+      summary: `fix ${index} of ${total} deferred: Tirion budget reached: ${finding.rule} on ${finding.pageUrl}`
+    };
+  }
   const result = await applyFix({
     rootDir: context.rootDir,
     site,
@@ -259,13 +313,15 @@ async function runFixerApply(context, meta, site, finding) {
       status: result.status ?? "blocked",
       reason: result.reason,
       exitCode: result.exitCode ?? null,
-      summary: `fix ${index} of ${total} blocked: ${finding.rule} on ${finding.pageUrl}: ${result.reason}`
+      tirionCall: result.tirionCalled === true,
+      summary: `fix ${index} of ${total} blocked: ${result.reason}: ${finding.rule} on ${finding.pageUrl}`
     };
   }
   return {
     findingId: finding.id,
     status: "awaiting-gate",
     reason: null,
+    tirionCall: result.tirionCalled === true,
     summary: `fix ${index} of ${total} applied by Tirion: ${finding.rule} on ${finding.pageUrl}`
   };
 }

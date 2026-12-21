@@ -98,7 +98,7 @@ test("a killed process resumes the in-flight fix from its own durable run record
     const markerPath = join(rootDir, "entered-second-fix");
     const targetHtml = join(rootDir, ".nightlight", "targets", "example-site", "index.html");
     const childScript = `
-      import { writeFileSync } from "node:fs";
+      import { readFileSync, writeFileSync } from "node:fs";
       const { runNightlight } = await import(${JSON.stringify(runnerUrl)});
       const rootDir = ${JSON.stringify(rootDir)};
       const markerPath = ${JSON.stringify(markerPath)};
@@ -109,7 +109,12 @@ test("a killed process resumes the in-flight fix from its own durable run record
       });
       const auditor = {
         async scanSite() { return { pages: [{ url: "https://example.com/", score: 75, findings: [finding("img.one"), finding("img.two")] }] }; },
-        async recheckPage() { return { url: "https://example.com/", score: 100, findings: [] }; },
+        async recheckPage() {
+          const html = readFileSync(targetHtml, "utf8");
+          const names = ["one", "two"].filter((name) => !html.includes('class="' + name + '" alt='));
+          const findings = names.map((name) => finding("img." + name));
+          return { url: "https://example.com/", score: 100 - findings.length * 10, findings };
+        },
         async close() {}
       };
       let fixed = 0;

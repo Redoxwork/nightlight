@@ -1,3 +1,4 @@
+import { DEFAULT_MAX_TIRION_CALLS } from "./config.js";
 import { branchNameFor } from "./git.js";
 import { applyModelUsage } from "./model.js";
 
@@ -11,7 +12,10 @@ export function buildRunConfig(state) {
     dryRun: Boolean(state.dryRun),
     modelSpec: state.modelSpec ?? "echo",
     maxModelCalls: state.maxModelCalls,
+    maxTirionCalls: state.maxTirionCalls,
     createdAt: state.createdAt,
+    startedAt: state.startedAt ?? state.createdAt,
+    ...(state.recoveredKeptKeys?.length ? { recoveredKeptKeys: state.recoveredKeptKeys } : {}),
     sites: state.sitesConfig
   };
 }
@@ -33,23 +37,27 @@ function siteDefaults(site, createdAt) {
 }
 
 export function createInitialState({ runId, sites, options, createdAt }) {
+  const startedAt = options.startedAt ?? createdAt;
   const siteMap = {};
-  for (const site of sites) siteMap[site.slug] = siteDefaults(site, createdAt);
+  for (const site of sites) siteMap[site.slug] = siteDefaults(site, startedAt);
   return {
     runId,
     status: "running",
     dryRun: Boolean(options.dryRun),
     modelSpec: options.modelSpec ?? "echo",
     maxModelCalls: options.maxModelCalls,
+    maxTirionCalls: options.maxTirionCalls ?? DEFAULT_MAX_TIRION_CALLS,
     createdAt,
     updatedAt: createdAt,
-    startedAt: createdAt,
+    startedAt,
     finishedAt: null,
     stepCount: 0,
     modelCalls: 0,
+    tirionCalls: 0,
     inputTokens: 0,
     outputTokens: 0,
     estimatedCostUsd: 0,
+    recoveredKeptKeys: Array.isArray(options.recoveredKeptKeys) ? [...options.recoveredKeptKeys] : [],
     sitesConfig: sites,
     sites: siteMap,
     reportWritten: false,
@@ -93,6 +101,12 @@ function applyFixerResult(site, result) {
 function applyGatekeeperResult(site, result) {
   const finding = site.findings.find((item) => item.id === result.findingId);
   if (!finding) return;
+  if (result.status === "blocked") {
+    finding.status = "blocked";
+    finding.reason = result.reason ?? "too many attempts";
+    site.phase = "fixing";
+    return;
+  }
   finding.status = result.kept ? "fixed" : "rejected";
   finding.reason = result.kept ? null : result.reason ?? null;
   if (result.kept) {
@@ -124,8 +138,10 @@ function applyUnitResult(state, meta, result) {
   if (!site) return;
   if (meta.step === "scout") applyScoutResult(site, result);
   else if (meta.step === "triage") applyTriageResult(site, result);
-  else if (meta.step === "fixer") applyFixerResult(site, result);
-  else if (meta.step === "gatekeeper") applyGatekeeperResult(site, result);
+  else if (meta.step === "fixer") {
+    if (result?.tirionCall) state.tirionCalls = (state.tirionCalls ?? 0) + 1;
+    applyFixerResult(site, result);
+  } else if (meta.step === "gatekeeper") applyGatekeeperResult(site, result);
 }
 
 function stateFromConfig({ runId, config, now }) {

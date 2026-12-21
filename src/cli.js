@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { clearActiveRuntime, getActiveRuntime } from "./active-runtime.js";
 import { loadConfig } from "./config.js";
 import { runNightlightLoop } from "./loop.js";
 import { RunLog } from "./run-log.js";
 import { runNightlight } from "./runner.js";
+import { killActiveTirionProcesses } from "./tirion.js";
 
 const envPath = resolve(process.cwd(), ".env");
 if (existsSync(envPath)) {
@@ -30,11 +33,11 @@ Options:
   -h, --help        Show this help
 
 Environment: see .env.example (OMEGA_MODEL, GEMINI_API_KEY, OPENROUTER_API_KEY,
-MAX_MODEL_CALLS, HEARTBEAT_INTERVAL_MS, TIRION_BIN, TIRION_TIMEOUT_MS,
+MAX_MODEL_CALLS, MAX_TIRION_CALLS, HEARTBEAT_INTERVAL_MS, TIRION_BIN, TIRION_TIMEOUT_MS,
 NIGHTLIGHT_CYCLE_MINUTES, LOOP_DELAY_MS, NIGHTLIGHT_SITES, NIGHTLIGHT_RUN_ID, GH_TOKEN).
 `;
 
-function parseCliArgs(argv) {
+export function parseCliArgs(argv) {
   const parsed = parseArgs({
     args: argv,
     allowPositionals: false,
@@ -59,7 +62,7 @@ function parseCliArgs(argv) {
 }
 
 function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
 }
 
 async function sleepWithHeartbeat(ms, { intervalMs, filePath, now }) {
@@ -94,7 +97,55 @@ function printResult(result) {
   console.log(`report: ${result.reportPath}`);
 }
 
-async function main() {
+export function stopOnSignal(signal, { exit = (code) => process.exit(code) } = {}) {
+  const code = signal === "SIGINT" ? 130 : 143;
+  const runtime = getActiveRuntime();
+  try {
+    if (runtime?.runLog) {
+      const step = runtime.runLog.step;
+      try {
+        runtime.runLog.append({
+          agent: "system",
+          description: `stopping on ${signal} at step ${step}`
+        });
+      } catch {
+        // Keep trying to shut down even when the log cannot be written.
+      }
+    }
+    try {
+      killActiveTirionProcesses("SIGKILL");
+    } catch {
+      // No live Tirion group.
+    }
+    try {
+      runtime?.releaseLock?.();
+    } catch {
+      // The lock is already gone.
+    }
+    clearActiveRuntime(runtime);
+  } finally {
+    exit(code);
+  }
+}
+
+export function installSignalHandlers({ processRef = process, exit } = {}) {
+  let stopped = false;
+  const handler = (signal) => {
+    if (stopped) return;
+    stopped = true;
+    stopOnSignal(signal, exit ? { exit } : {});
+  };
+  const onTerm = () => handler("SIGTERM");
+  const onInt = () => handler("SIGINT");
+  processRef.on("SIGTERM", onTerm);
+  processRef.on("SIGINT", onInt);
+  return () => {
+    processRef.removeListener?.("SIGTERM", onTerm);
+    processRef.removeListener?.("SIGINT", onInt);
+  };
+}
+
+export async function main() {
   const args = parseCliArgs(process.argv.slice(2));
   if (args.help) {
     process.stdout.write(HELP);
@@ -112,7 +163,18 @@ async function main() {
   });
 }
 
-main().catch((err) => {
-  console.error(`nightlight failed: ${err.message}`);
-  process.exitCode = 1;
-});
+const isEntry =
+  Boolean(process.argv[1]) && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+
+if (isEntry) {
+  installSignalHandlers();
+  main().catch((err) => {
+    if (err?.code === "RUN_LOCK_HELD" || err?.exitCode === 75) {
+      console.error(err.message);
+      process.exitCode = 75;
+      return;
+    }
+    console.error(`nightlight failed: ${err.message}`);
+    process.exitCode = 1;
+  });
+}

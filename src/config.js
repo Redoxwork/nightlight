@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 
 export const DEFAULT_MAX_MODEL_CALLS = 50;
+export const DEFAULT_MAX_TIRION_CALLS = 20;
 export const DEFAULT_HEARTBEAT_MS = 300_000;
 export const DEFAULT_TIRION_TIMEOUT_MS = 600_000;
 export const DEFAULT_CYCLE_MINUTES = 20;
@@ -8,7 +9,7 @@ export const DEFAULT_LOOP_DELAY_MS = DEFAULT_CYCLE_MINUTES * 60_000;
 export const DEFAULT_LOOP_HOURS = 8;
 export const MAX_PAGES = 20;
 
-function parseIntegerEnv(env, name, fallback, minimum = 0) {
+export function parseIntegerEnv(env, name, fallback, minimum = 0) {
   const raw = env[name];
   if (raw === undefined || raw === "") return fallback;
   const value = Number(raw);
@@ -50,6 +51,7 @@ export function loadConfig({ env = process.env, args = {} } = {}) {
     sitesPath,
     modelSpec,
     maxModelCalls: parseIntegerEnv(env, "MAX_MODEL_CALLS", DEFAULT_MAX_MODEL_CALLS),
+    maxTirionCalls: parseIntegerEnv(env, "MAX_TIRION_CALLS", DEFAULT_MAX_TIRION_CALLS),
     heartbeatMs: parseIntegerEnv(env, "HEARTBEAT_INTERVAL_MS", DEFAULT_HEARTBEAT_MS),
     tirionBin: env.TIRION_BIN?.trim() || "tirion",
     tirionTimeoutMs: parseIntegerEnv(env, "TIRION_TIMEOUT_MS", DEFAULT_TIRION_TIMEOUT_MS, 1),

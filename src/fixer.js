@@ -54,7 +54,7 @@ function changesOutsideSubdir(dir, subdir) {
 export async function applyFix({ rootDir, site, finding, branch, tirionBin, tirionTimeoutMs, tirionRunner = runTirion }) {
   const prepared = prepareTargetRepo({ rootDir, site, branch });
   if (!prepared.ok) {
-    return { ok: false, status: "blocked", reason: prepared.reason, exitCode: null };
+    return { ok: false, status: "blocked", reason: prepared.reason, exitCode: null, tirionCalled: false };
   }
   const result = await tirionRunner({
     bin: tirionBin,
@@ -64,18 +64,24 @@ export async function applyFix({ rootDir, site, finding, branch, tirionBin, tiri
   });
   if (!result.ok) {
     cleanWorktree(prepared.dir);
-    return { ok: false, status: "blocked", reason: result.reason, exitCode: result.exitCode ?? null };
+    return {
+      ok: false,
+      status: "blocked",
+      reason: result.reason,
+      exitCode: result.exitCode ?? null,
+      tirionCalled: true
+    };
   }
   if (!hasWorkingChanges(prepared.dir)) {
     cleanWorktree(prepared.dir);
-    return { ok: false, status: "blocked", reason: "Tirion exited 0 but made no changes", exitCode: 0 };
+    return { ok: false, status: "blocked", reason: "Tirion exited 0 but made no changes", exitCode: 0, tirionCalled: true };
   }
   if (site.subdir) {
     const scope = changesOutsideSubdir(prepared.dir, site.subdir);
     if (!scope.ok) {
       cleanWorktree(prepared.dir);
-      return { ok: false, status: "blocked", reason: scope.reason, exitCode: 0 };
+      return { ok: false, status: "blocked", reason: scope.reason, exitCode: 0, tirionCalled: true };
     }
   }
-  return { ok: true, dir: prepared.dir, branch: prepared.branch };
+  return { ok: true, dir: prepared.dir, branch: prepared.branch, tirionCalled: true };
 }

@@ -10,6 +10,7 @@ test("loadConfig uses safe defaults when env and args are empty", () => {
   const config = loadConfig({ env: {}, args: {} });
   assert.equal(config.modelSpec, "echo");
   assert.equal(config.maxModelCalls, 50);
+  assert.equal(config.maxTirionCalls, 20);
   assert.equal(config.heartbeatMs, 300_000);
   assert.equal(config.tirionTimeoutMs, 600_000);
   assert.equal(config.loop, false);
@@ -23,6 +24,7 @@ test("loadConfig reads model, budget, loop flags and env defaults", () => {
     env: {
       OMEGA_MODEL: "gemini:gemini-3.5-flash",
       MAX_MODEL_CALLS: "3",
+      MAX_TIRION_CALLS: "4",
       HEARTBEAT_INTERVAL_MS: "1000",
       TIRION_BIN: "/usr/local/bin/tirion",
       TIRION_TIMEOUT_MS: "2000",
@@ -34,6 +36,7 @@ test("loadConfig reads model, budget, loop flags and env defaults", () => {
   });
   assert.equal(config.modelSpec, "gemini:gemini-3.5-flash");
   assert.equal(config.maxModelCalls, 3);
+  assert.equal(config.maxTirionCalls, 4);
   assert.equal(config.heartbeatMs, 1000);
   assert.equal(config.tirionBin, "/usr/local/bin/tirion");
   assert.equal(config.tirionTimeoutMs, 2000);
@@ -51,6 +54,7 @@ test("loadConfig reads model, budget, loop flags and env defaults", () => {
 
 test("loadConfig rejects invalid numeric settings", () => {
   assert.throws(() => loadConfig({ env: { MAX_MODEL_CALLS: "-1" }, args: {} }), /MAX_MODEL_CALLS/);
+  assert.throws(() => loadConfig({ env: { MAX_TIRION_CALLS: "-1" }, args: {} }), /MAX_TIRION_CALLS/);
   assert.throws(() => loadConfig({ env: { TIRION_TIMEOUT_MS: "0" }, args: {} }), /TIRION_TIMEOUT_MS/);
   assert.throws(() => loadConfig({ env: {}, args: { hours: "0" } }), /--hours/);
 });

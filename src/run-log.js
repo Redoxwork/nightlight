@@ -1,5 +1,6 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { cleanErrorText } from "./util.js";
 
 const HEARTBEAT_AGENT = "system";
 
@@ -35,7 +36,7 @@ export class RunLog {
       step: this.step,
       timestamp: this.now().toISOString(),
       agent,
-      description
+      description: cleanErrorText(description, 200)
     };
     appendFileSync(this.filePath, `${JSON.stringify(entry)}\n`, "utf8");
     return entry;

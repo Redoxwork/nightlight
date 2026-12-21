@@ -1,0 +1,139 @@
+tirion: session sess_5fd825a4cf986da8
+permission: shell, allowed once without asking
+tool: shell, ls -la && ls -la src test scripts && cat package.json && cat .env.example
+permission: allowed once without asking
+tool: read_slice, README.md
+warning: a pre-command floor stands down for this call: the recorded permission source decided, not the user, command ls -la && ls -la src test scripts && cat package.json && cat .env.example, floor sensitive_path, authority a remembered permission allows access to every referenced file
+tirion: Access: Write access to the path was granted, and the command ran with it. Affected paths: /home/runner/work/nightlight/nightlight/.env.example.
+tool: glob, src/**/*.js
+tool: glob, test/**/*.js
+tool: read_slice, package.json
+tool: read_slice, src/tirion.js
+tool: read_slice, src/cli.js
+tool: read_slice, src/runner.js
+tool: read_slice, src/fixer.js
+tool: read_slice, src/store.js
+tool: read_slice, src/config.js
+tool: read_slice, src/scout.js
+tool: read_slice, src/git.js
+tool: read_slice, src/omega.js
+tool: read_slice, src/units.js
+tool: read_slice, src/crew-state.js
+tool: read_slice, src/crew.js
+tool: read_slice, src/run-log.js
+tool: read_slice, src/reporter.js
+tool: read_slice, src/sites.js
+tool: read_slice, src/loop.js
+tool: read_slice, src/util.js
+tool: read_slice, src/findings.js
+tool: read_slice, src/model.js
+tool: read_slice, src/regression-watch.js
+tool: read_slice, test/tirion.test.js
+tool: read_slice, test/runner.test.js
+tool: read_slice, test/runner-features.test.js
+tool: read_slice, test/config.test.js
+tool: read_slice, test/branch-audit.test.js
+tool: read_slice, test/scout.test.js
+permission: shell, allowed once without asking
+tool: shell, cat .env.example && ls node_modules/@future-agi/omega-core/dist 2>/dev/null || find node_modules/@future-agi/omega-core -maxdepth 2 -type f | head -30
+permission: allowed once without asking
+warning: a pre-command floor stands down for this call: the recorded permission source decided, not the user, command cat .env.example && ls node_modules/@future-agi/omega-core/dist 2>/dev/null || find node_modules/@future-agi/omega-core -maxdepth 2 -type f | head -30, floor sensitive_path, authority a remembered permission allows access to every referenced file
+tool: read_slice, test/loop.test.js
+tool: read_slice, test/reporter.test.js
+tool: read_slice, test/run-log.test.js
+tool: read_slice, test/fixer.test.js
+tirion: Access: Write access to the path was granted, and the command ran with it. Affected paths: /home/runner/work/nightlight/nightlight/.env.example.
+tool: read_slice, .env.example
+tool: glob, node_modules/@future-agi/omega-core/**/*.js
+tool: read_slice, docs/tirion-prompts/05-hardening.md
+tool: task_output, 30
+tool: shell, ls node_modules/@future-agi/omega-core/dist | grep -iE 'durable|retry|store'
+tool: shell, grep -rl "FileDurableRunStore" node_modules/@future-agi/omega-core/dist | head -20
+tool: shell, sed -n '1,260p' node_modules/@future-agi/omega-core/dist/runs.js
+tool: shell, sed -n '260,520p' node_modules/@future-agi/omega-core/dist/runs.js
+tool: shell, grep -n "Scheduled another run attempt\|attempt\|maxAttempts\|DurableRunWorker\|recoverStale\|run.failed" node_modules/@future-agi/omega-core/dist/runs.js | head -80
+tool: shell, sed -n '700,790p' node_modules/@future-agi/omega-core/dist/runs.js && sed -n '1135,1260p' node_modules/@future-agi/omega-core/dist/runs.js && sed -n '1500,1610p' node_modules/@future-agi/omega-core/dist/runs.js
+tool: shell, grep -n "checkpoints\|function checkpointDurableRunRecord\|patchDurableRunRecord\|claimRun" node_modules/@future-agi/omega-core/dist/runs.js | head -40
+tool: shell, sed -n '791,880p' node_modules/@future-agi/omega-core/dist/runs.js && sed -n '1340,1435p' node_modules/@future-agi/omega-core/dist/runs.js
+tool: read_slice, src/gatekeeper.js
+tool: read_slice, test/gatekeeper.test.js
+tool: read_slice, test/crew.test.js
+tool: read_slice, test/store.test.js
+tool: shell, grep -rn "branchNameFor\|site.branch\|createdAt\|nightlight/" src test | head -60
+tool: shell, grep -rn "loop.json\|run state\|createdAt\|startedAt" README.md docs src test | head -80
+tool: read_slice, src/triage.js
+tool: read_slice, test/subdir-gatekeeper.test.js
+tool: read_slice, test/model.test.js
+tool: shell, grep -rn "sitesPath" test | head -80
+tool: shell, grep -rn "ended failed\|too many attempts\|failed:" test src | head -40
+tool: apply_patch, src/util.js
+tool: read_slice, src/tirion.js
+tool: write_file, src/active-runtime.js
+tool: write_file, src/run-lock.js
+tool: apply_patch, src/omega.js
+tool: apply_patch, src/crew-state.js
+tool: apply_patch, src/units.js
+tool: apply_patch, src/fixer.js
+tool: write_file, src/runner.js
+tool: apply_patch, src/reporter.js
+tool: apply_patch, src/loop.js
+tool: write_file, src/cli.js
+permission: apply_patch, allowed once without asking
+tool: apply_patch, .env.example
+tool: apply_patch, src/tirion.js
+tool: apply_patch, test/scout.test.js
+tool: write_file, test/tirion.test.js
+tool: shell, npm run lint && node --test test/tirion.test.js test/scout.test.js test/config.test.js test/run-log.test.js test/reporter.test.js
+tool: shell, npm run lint && node --test test/tirion.test.js test/scout.test.js test/config.test.js test/run-log.test.js test/reporter.test.js, failed: exit 1
+tool: shell, nl -ba src/util.js | sed -n '12,30p'; nl -ba src/units.js | sed -n '260,280p'
+tool: apply_patch, src/util.js
+tool: shell, npm run lint && node --test test/tirion.test.js test/scout.test.js test/config.test.js test/run-log.test.js test/reporter.test.js
+tool: shell, node --test test/runner.test.js test/runner-features.test.js test/crew.test.js test/branch-audit.test.js test/loop.test.js test/fixer.test.js test/model.test.js
+tool: shell, node --test test/runner.test.js test/runner-features.test.js test/crew.test.js test/branch-audit.test.js test/loop.test.js test/fixer.test.js test/model.test.js, failed: exit 1
+tool: apply_patch, test/crew.test.js
+tool: shell, node --test test/crew.test.js
+tool: apply_patch, src/reporter.js
+tool: write_file, test/hardening.test.js
+tool: write_file, test/git.test.js
+tool: write_file, test/hardening-cli.test.js
+tool: shell, npm run lint && node --test test/git.test.js test/hardening.test.js test/hardening-cli.test.js
+tool: shell, npm run lint && node --test test/git.test.js test/hardening.test.js test/hardening-cli.test.js, failed: exit 1
+tool: shell, grep -rn "blocked:" test src README.md | head -30
+tool: shell, node --input-type=module -e 'import { writeFileSync } from "node:fs"; import { installSignalHandlers } from "./src/cli.js"; installSignalHandlers(); console.log("argv", process.argv); setInterval(()=>{},1000);' & pid=$!; sleep 0.5; kill -TERM $pid; wait $pid; echo "exit=$?"
+tool: shell, node --input-type=module -e ' import { spawn } from "node:child_process"; import { existsSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path"; import { pathToFileURL } from "node:url"; const cliUrl = pathToFileURL(join(process.cwd(),"src","cli.js")).href; const runnerUrl = pathToFileURL(join(process.cwd(),"src","runner.js")).href; const rootDir = mkdtempSync(join(tmpdir(),"probe-")); writeFileSync(join(rootDir,"sites.json"), JSON.stringify({sites:[{name:"Portfolio",url:"https://portfolio.example/",mode:"audit-only"}]})); const markerPath = join(rootDir,"marker"); const script = ` import { writeFileSync } from "node:fs"; import { installSignalHandlers } from ${JSON.stringify(cliUrl)}; const { runNi …[cut]
+tool: task_stop, 86
+tool: shell, OMEGA_STORE_ENCRYPTION=off node --input-type=module -e 'console.log(JSON.stringify(process.argv));'
+tool: shell, OMEGA_STORE_ENCRYPTION=off node --input-type=module -e ' import { spawn } from "node:child_process"; import { existsSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path"; import { pathToFileURL } from "node:url"; const cliUrl = pathToFileURL(join(process.cwd(),"src","cli.js")).href; const runnerUrl = pathToFileURL(join(process.cwd(),"src","runner.js")).href; const rootDir = mkdtempSync(join(tmpdir(),"probe-")); writeFileSync(join(rootDir,"sites.json"), JSON.stringify({sites:[{name:"Portfolio",url:"https://portfolio.example/",mode:"audit-only"}]})); const markerPath = join(rootDir,"marker"); const script = ` import { writeFileSync } from "node:fs"; import { installSignalHandlers } from ${JSON.string …[cut]
+tool: shell, node --input-type=module -e 'import { installSignalHandlers } from "./src/cli.js"; console.log("before", process.listenerCount("SIGTERM")); installSignalHandlers(); console.log("after", process.listenerCount("SIGTERM")); process.kill(process.pid, "SIGTERM"); await new Promise(()=>{});'; echo exit=$?
+tool: shell, node --input-type=module -e 'import { installSignalHandlers } from "./src/cli.js"; installSignalHandlers(); setInterval(()=>{},1000); process.kill(process.pid, "SIGTERM");' ; echo exit=$?
+tool: apply_patch, src/units.js
+tool: shell, npm run lint && node --test test/git.test.js test/hardening.test.js test/hardening-cli.test.js
+tool: apply_patch, src/runner.js
+tool: apply_patch, test/config.test.js
+tool: shell, npm run lint && npm run coverage
+tool: apply_patch, src/run-lock.js
+tool: shell, npm run lint && npm run coverage > /tmp/nightlight-coverage.log 2>&1; status=$?; tail -35 /tmp/nightlight-coverage.log; echo "coverage_exit=$status"; git status --short
+tool: shell, node src/cli.js --help | head -3
+tool: read_slice, src/loop.js
+Implemented all 12 hardening items and added regression coverage for each.
+
+Key changes:
+- **Tirion process control**: detached process-group spawning, SIGTERM then SIGKILL after 10s, settle on `exit`/kill deadline, active process-group cleanup on signals.
+- **CLI shutdown**: SIGTERM/SIGINT handlers log `stopping on <signal> at step N`, kill Tirion groups, release the run lock, preserve checkpoints, and exit `143`/`130`.
+- **Run locking & attempt cap**: `runs/<run-id>/lock.json` with pid, hostname, 30s heartbeat and 2-minute staleness; exit `75` when locked; stale takeover logging; 3-attempt cap records `blocked: too many attempts`.
+- **Damaged Omega store**: moves damaged `runs.json` to `runs.json.damaged-<timestamp>`, logs recovery message, re-audits while preserving kept-fix fingerprints and start date.
+- **Already-fixed findings**: re-checks before Tirion when earlier fixes touched the page and records `already fixed by an earlier fix`.
+- **Tirion budget**: added `MAX_TIRION_CALLS` (default `20`, `0` disables), deferred findings in reports and logs.
+- **Error hygiene**: ANSI stripping, first-line-only, 200-char cap in `run.log` and both reports.
+- **Scout 404 handling**: child 4xx pages are skipped; 5xx/network errors and root failures remain failed audits.
+- **Sites validation & resume**: missing/unreadable sites files always fail; active-run resume requires the same sites path.
+- **Exit codes & docs**: README and `.env.example` updated with exit codes and `MAX_TIRION_CALLS`.
+- **Git branch tracking**: fresh clones check out existing `origin/<branch>` tracking branches.
+- **Branch date**: uses saved run start date, including loop cycles and damaged-store recovery.
+- Fixed regression tests added in `test/hardening.test.js`, `test/hardening-cli.test.js`, `test/git.test.js`, plus updated existing tests.
+
+Verification:
+- `npm run lint` passed.
+- `npm run coverage` passed (100 tests, exit 0).
+- No git commits created.
+tirion: completed in 8m 35s, 104 tool calls, 4 incomplete, 46 files, deepseek/deepseek-v4.1-flash-1214, 9,271,653 input and 130,275 output tokens, $0.24, session sess_5fd825a4cf986da8

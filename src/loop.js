@@ -10,12 +10,15 @@ export function loopStatePath(runDir) {
 }
 
 function emptyLoopState() {
-  return { cycleInProgress: null, cyclesCompleted: 0, keptFingerprints: [] };
+  return { cycleInProgress: null, cyclesCompleted: 0, keptFingerprints: [], startedAt: null };
 }
 
 function normalizeLoopState(raw) {
   const state = emptyLoopState();
   if (!raw || typeof raw !== "object") return state;
+  if (typeof raw.startedAt === "string" && Number.isFinite(Date.parse(raw.startedAt))) {
+    state.startedAt = raw.startedAt;
+  }
   if (Number.isInteger(raw.cyclesCompleted) && raw.cyclesCompleted > 0) {
     state.cyclesCompleted = raw.cyclesCompleted;
   }
@@ -79,10 +82,15 @@ export async function runNightlightLoop({
   now = () => new Date()
 }) {
   const rootDir = config.rootDir ?? process.cwd();
+  const loopStartedAt = now().toISOString();
   const deadline = Date.now() + config.hours * 3_600_000;
   let baseRunId = config.runId ?? null;
   let loopDir = baseRunId ? join(rootDir, "runs", baseRunId) : null;
   let state = loopDir ? loadLoopState(loopDir) : emptyLoopState();
+  if (loopDir && !state.startedAt) {
+    state.startedAt = loopStartedAt;
+    saveLoopState(loopDir, state);
+  }
   let nextCycleNumber = null;
   let resumeCycleNumber = null;
 
@@ -132,6 +140,7 @@ export async function runNightlightLoop({
       loopDir = result.reportDir ?? join(rootDir, "runs", result.runId);
       baseRunId = result.runId ?? baseRunId;
       state = loadLoopState(loopDir);
+      if (!state.startedAt) state.startedAt = loopStartedAt;
       if (result.status === "paused") {
         state.cycleInProgress = {
           number: 1,

@@ -1,9 +1,12 @@
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { clearActiveRuntime, setActiveRuntime } from "./active-runtime.js";
 import {
   DEFAULT_HEARTBEAT_MS,
   DEFAULT_MAX_MODEL_CALLS,
-  MAX_PAGES
+  DEFAULT_MAX_TIRION_CALLS,
+  MAX_PAGES,
+  parseIntegerEnv
 } from "./config.js";
 import { createCrewWorkflow, crewNodeDescriptions, CREW_STEP_ROLES } from "./crew.js";
 import {
@@ -21,31 +24,46 @@ import {
   createRunTraceSink,
   isBudgetExhaustedError,
   markBudgetPaused,
-  openDurableStore
+  openDurableStoreChecked
 } from "./omega.js";
 import { RunLog } from "./run-log.js";
+import { acquireRunLock } from "./run-lock.js";
+import { loadRegressionWatch } from "./regression-watch.js";
 import { createBrowserAuditor } from "./scout.js";
 import { loadSites } from "./sites.js";
 import { writeJsonAtomic } from "./store.js";
+import { cleanErrorText } from "./util.js";
 import { createCrewUnitContext } from "./units.js";
+
+const MAX_STEP_ATTEMPTS = 3;
 
 function activePointerPath(rootDir) {
   return join(rootDir, ".nightlight", "active-run.json");
 }
 
-function readActiveRunId(rootDir) {
+function readActiveRun(rootDir) {
   const filePath = activePointerPath(rootDir);
   if (!existsSync(filePath)) return null;
   try {
     const parsed = JSON.parse(readFileSync(filePath, "utf8"));
-    return typeof parsed?.runId === "string" ? parsed.runId : null;
+    if (typeof parsed?.runId !== "string") return null;
+    return {
+      runId: parsed.runId,
+      sitesPath: typeof parsed.sitesPath === "string" ? parsed.sitesPath : null,
+      startedAt: typeof parsed.startedAt === "string" ? parsed.startedAt : null
+    };
   } catch {
     return null;
   }
 }
 
-function writeActiveRun(rootDir, runId, at) {
-  writeJsonAtomic(activePointerPath(rootDir), { runId, updatedAt: at });
+function writeActiveRun(rootDir, runId, sitesPath, startedAt, at) {
+  writeJsonAtomic(activePointerPath(rootDir), {
+    runId,
+    sitesPath,
+    startedAt,
+    updatedAt: at
+  });
 }
 
 function clearActiveRun(rootDir) {
@@ -67,24 +85,65 @@ function createRunId(rootDir, now) {
   return runId;
 }
 
+function readLoopStateFile(runDir) {
+  const filePath = join(runDir, "loop.json");
+  if (!existsSync(filePath)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, "utf8"));
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function firstLogTimestamp(runDir) {
+  const filePath = join(runDir, "run.log");
+  if (!existsSync(filePath)) return null;
+  try {
+    const lines = readFileSync(filePath, "utf8").split("\n");
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      try {
+        const entry = JSON.parse(line);
+        if (typeof entry.timestamp === "string" && Number.isFinite(Date.parse(entry.timestamp))) {
+          return entry.timestamp;
+        }
+      } catch {
+        // Skip a torn line.
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function recoverRunStartedAt({ runDir, active, loopState }) {
+  if (typeof loopState?.startedAt === "string") return loopState.startedAt;
+  if (typeof active?.startedAt === "string") return active.startedAt;
+  return firstLogTimestamp(runDir);
+}
+
+function loadRecoveredKeptKeys({ rootDir, loopState }) {
+  const keys = new Set();
+  const watch = loadRegressionWatch(rootDir);
+  for (const entry of watch.fixes ?? []) {
+    if (typeof entry.key === "string") keys.add(entry.key);
+  }
+  if (Array.isArray(loopState?.keptFingerprints)) {
+    for (const key of loopState.keptFingerprints) {
+      if (typeof key === "string") keys.add(key);
+    }
+  }
+  return [...keys];
+}
+
 async function recordsForRun(store, runId) {
   const records = await store.list();
   return records.filter((record) => nightlightMeta(record)?.runId === runId);
 }
 
-async function resolveRunId({ store, rootDir, explicitRunId, now }) {
-  if (explicitRunId) return explicitRunId;
-  const activeRunId = readActiveRunId(rootDir);
-  if (!activeRunId) return createRunId(rootDir, now);
-  const records = await recordsForRun(store, activeRunId);
-  if (records.length === 0) return createRunId(rootDir, now);
-  const replay = replayCrewRun({ records, runId: activeRunId, now });
-  if (replay.state && !replay.state.reportWritten) return activeRunId;
-  clearActiveRun(rootDir);
-  return createRunId(rootDir, now);
-}
-
-async function loadOrCreateState({ store, runId, options, sitesPath, now }) {
+async function loadOrCreateState({ store, runId, sites, options, now, recovered, startedAt }) {
   const records = await recordsForRun(store, runId);
   if (records.length > 0) {
     const replay = replayCrewRun({ records, runId, now });
@@ -92,9 +151,17 @@ async function loadOrCreateState({ store, runId, options, sitesPath, now }) {
       return { state: replay.state, resumed: true };
     }
   }
-  const sites = loadSites(sitesPath);
-  const createdAt = now().toISOString();
-  const state = createInitialState({ runId, sites, options, createdAt });
+  const createdAt = recovered?.createdAt ?? now().toISOString();
+  const state = createInitialState({
+    runId,
+    sites,
+    options: {
+      ...options,
+      ...(recovered?.keptKeys?.length ? { recoveredKeptKeys: recovered.keptKeys } : {}),
+      startedAt: startedAt ?? createdAt
+    },
+    createdAt
+  });
   return { state, resumed: false };
 }
 
@@ -197,6 +264,63 @@ function createModelForRun({ options, env, state }) {
   );
 }
 
+function countUnitStarts(filePath, description) {
+  if (!existsSync(filePath)) return 0;
+  const target = cleanErrorText(`start ${description}`, 200);
+  let count = 0;
+  try {
+    for (const line of readFileSync(filePath, "utf8").split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const entry = JSON.parse(line);
+        if (entry.description === target) count += 1;
+      } catch {
+        // Skip a torn line.
+      }
+    }
+  } catch {
+    return 0;
+  }
+  return count;
+}
+
+function isFindingUnit(meta) {
+  return (meta.step === "fixer" && meta.phase === "apply") || meta.step === "gatekeeper";
+}
+
+function tooManyAttemptsResult(state, meta) {
+  const site = state.sites?.[meta.siteSlug];
+  const finding = site?.findings?.find((item) => item.id === meta.findingId);
+  const index = finding?.fixIndex ?? 0;
+  const total = finding?.fixTotal ?? 0;
+  return {
+    findingId: meta.findingId,
+    status: "blocked",
+    reason: "too many attempts",
+    summary: `fix ${index} of ${total} blocked: too many attempts`
+  };
+}
+
+async function recordForcedResult({ controller, store, units, meta, existing, descriptions, result }) {
+  let target = existing;
+  if (!target) {
+    target = await submitUnitRecord(controller, units, meta, descriptions);
+  }
+  const output = {
+    id: meta.unitKey,
+    agentId: `nightlight-${meta.step}`,
+    sessionId: "nightlight",
+    content: result.summary ?? meta.description,
+    messages: [],
+    toolResults: [],
+    learningItems: [],
+    memoriesWritten: [],
+    traceId: "trace",
+    nightlight: { step: meta.step, unitKey: meta.unitKey, result }
+  };
+  return store.update(target.id, { status: "succeeded", output });
+}
+
 async function executeCrewLoop({
   store,
   runDir,
@@ -224,6 +348,12 @@ async function executeCrewLoop({
     const meta = existing ? nightlightMeta(existing) : unitMetaFor(replay.state, unit);
     context.state = replay.state;
     activity.current = meta.activity ?? meta.description;
+    if (isFindingUnit(meta) && countUnitStarts(runLog.filePath, meta.description) >= MAX_STEP_ATTEMPTS) {
+      const result = tooManyAttemptsResult(replay.state, meta);
+      await recordForcedResult({ controller, store, units, meta, existing, descriptions, result });
+      runLog.append({ agent: meta.step, description: result.summary });
+      continue;
+    }
     const record = await runNextOmegaUnit({
       controller,
       worker,
@@ -238,6 +368,10 @@ async function executeCrewLoop({
     if (record.status === "failed" && isBudgetExhaustedError(record.error)) {
       return pauseRun({ store, record, meta, state: replay.state, runLog, runDir, now });
     }
+    if (record.status === "failed" && isFindingUnit(meta)) {
+      // Retry until the per-step attempt cap records the finding blocked and moves on.
+      continue;
+    }
     throw new Error(`Omega step ${meta.step} ended ${record.status}: ${record.error ?? "unknown error"}`);
   }
 }
@@ -246,102 +380,179 @@ export async function runNightlight(options = {}) {
   const env = options.env ?? process.env;
   const now = options.now ?? (() => new Date());
   const rootDir = options.rootDir ?? process.cwd();
-  const sitesPath = options.sitesPath ?? join(rootDir, "sites.json");
+  const sitesPath = options.sitesPath ? resolve(options.sitesPath) : join(rootDir, "sites.json");
+  // A missing or unreadable sites file must always fail, even when a run could be resumed.
+  const sites = loadSites(sitesPath);
   const maxPages = options.maxPages ?? MAX_PAGES;
+  const maxTirionCalls =
+    options.maxTirionCalls ?? parseIntegerEnv(env, "MAX_TIRION_CALLS", DEFAULT_MAX_TIRION_CALLS);
   const runOptions = {
     dryRun: options.dryRun ?? false,
     modelSpec: options.modelSpec ?? "echo",
-    maxModelCalls: options.maxModelCalls ?? DEFAULT_MAX_MODEL_CALLS
+    maxModelCalls: options.maxModelCalls ?? DEFAULT_MAX_MODEL_CALLS,
+    maxTirionCalls
   };
-  const store = openDurableStore(rootDir);
-  const runId = await resolveRunId({
-    store,
+  const active = readActiveRun(rootDir);
+  const sameSites = Boolean(active?.sitesPath && resolve(active.sitesPath) === sitesPath);
+  let runId = options.runId ?? (sameSites ? active.runId : createRunId(rootDir, now));
+  let runDir = options.runDir ?? join(rootDir, "runs", runId);
+  const lockOptions = {
     rootDir,
-    explicitRunId: options.runId ?? null,
-    now
-  });
-  const runDir = options.runDir ?? join(rootDir, "runs", runId);
-  const loaded = await loadOrCreateState({ store, runId, options: runOptions, sitesPath, now });
-  const state = loaded.state;
-  const runLog = new RunLog({ filePath: options.logFilePath ?? join(runDir, "run.log"), now });
-  if (state.reportWritten) {
-    if (options.resumingCycle && options.cycleNumber) {
+    now,
+    ...(options.lockHeartbeatMs !== undefined ? { heartbeatMs: options.lockHeartbeatMs } : {}),
+    ...(options.lockStaleMs !== undefined ? { staleMs: options.lockStaleMs } : {})
+  };
+  let lock = acquireRunLock({ ...lockOptions, runId });
+  let runtimeHandle = null;
+  let runLog = null;
+  let heartbeatStarted = false;
+  try {
+    const checked = await openDurableStoreChecked(rootDir, { now });
+    const store = checked.store;
+    const damaged = checked.damaged;
+    if (!options.runId && sameSites && !damaged) {
+      const records = await recordsForRun(store, runId);
+      let startFresh = records.length === 0;
+      if (!startFresh) {
+        const replay = replayCrewRun({ records, runId, now });
+        if (replay.state?.reportWritten) startFresh = true;
+      }
+      if (startFresh) {
+        lock.release();
+        clearActiveRun(rootDir);
+        runId = createRunId(rootDir, now);
+        runDir = options.runDir ?? join(rootDir, "runs", runId);
+        lock = acquireRunLock({ ...lockOptions, runId });
+      }
+    }
+    const loopState = readLoopStateFile(runDir);
+    let recovered = null;
+    if (damaged) {
+      recovered = {
+        createdAt: recoverRunStartedAt({
+          runDir,
+          active: active?.runId === runId ? active : null,
+          loopState
+        }) ?? now().toISOString(),
+        keptKeys: loadRecoveredKeptKeys({ rootDir, loopState })
+      };
+    }
+    runLog = new RunLog({ filePath: options.logFilePath ?? join(runDir, "run.log"), now });
+    if (damaged) {
+      runLog.append({
+        agent: "system",
+        description: "Omega store damaged; moved aside and continuing from run state"
+      });
+    }
+    const runStartedAt = typeof loopState?.startedAt === "string" ? loopState.startedAt : null;
+    const loaded = await loadOrCreateState({
+      store,
+      runId,
+      sites,
+      options: runOptions,
+      now,
+      recovered,
+      startedAt: runStartedAt
+    });
+    const state = loaded.state;
+    if (state.reportWritten) {
+      if (options.resumingCycle && options.cycleNumber) {
+        runLog.append({
+          agent: "system",
+          description: `resumed cycle ${options.cycleNumber} from step ${runLog.step}`
+        });
+      }
+      return { status: "complete", runId, reportDir: runDir, alreadyComplete: true };
+    }
+    state.status = "running";
+    state.maxModelCalls = options.maxModelCalls ?? state.maxModelCalls;
+    state.maxTirionCalls = options.maxTirionCalls ?? state.maxTirionCalls ?? maxTirionCalls;
+    state.tirionCalls = state.tirionCalls ?? 0;
+    const resumed = loaded.resumed;
+    if (resumed) {
+      const description = options.cycleNumber
+        ? `resumed cycle ${options.cycleNumber} from step ${runLog.step}`
+        : `resumed from step ${runLog.step} (run ${runId})`;
+      runLog.append({ agent: "system", description });
+    } else if (options.resumingCycle && options.cycleNumber) {
       runLog.append({
         agent: "system",
         description: `resumed cycle ${options.cycleNumber} from step ${runLog.step}`
       });
     }
-    return { status: "complete", runId, reportDir: runDir, alreadyComplete: true };
-  }
-  state.status = "running";
-  state.maxModelCalls = options.maxModelCalls ?? state.maxModelCalls;
-  const resumed = loaded.resumed;
-  if (resumed) {
-    const description = options.cycleNumber
-      ? `resumed cycle ${options.cycleNumber} from step ${runLog.step}`
-      : `resumed from step ${runLog.step} (run ${runId})`;
-    runLog.append({ agent: "system", description });
-  } else if (options.resumingCycle && options.cycleNumber) {
-    runLog.append({
-      agent: "system",
-      description: `resumed cycle ${options.cycleNumber} from step ${runLog.step}`
-    });
-  }
-  writeActiveRun(rootDir, runId, now().toISOString());
-  const descriptions = crewNodeDescriptions(createCrewWorkflow({ modelSpec: state.modelSpec }));
-  const auditor = options.auditor ?? createBrowserAuditor({ maxPages });
-  const modelClient = createModelForRun({ options, env, state });
-  const context = buildRunContext({
-    options,
-    env,
-    rootDir,
-    runDir,
-    state,
-    auditor,
-    modelClient,
-    runLog,
-    now
-  });
-  const units = new Map();
-  const summaries = new Map();
-  const trace = createRunTraceSink({ runLog, units, summaries });
-  const runtime = createCrewRuntime({ context, trace, summaries });
-  const controller = createCrewController({ runtime, store, trace });
-  const worker = createCrewWorker(controller);
-  const activity = { current: resumed ? "resumed" : "starting" };
-  if (options.heartbeatMs !== 0) {
-    runLog.startHeartbeat({
-      intervalMs: options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS,
-      describe: () => `heartbeat: ${activity.current}`
-    });
-  }
-  try {
-    const result = await executeCrewLoop({
-      store,
-      runDir,
+    writeActiveRun(
+      rootDir,
       runId,
-      initial: state,
-      context,
-      controller,
-      worker,
-      units,
+      sitesPath,
+      state.startedAt ?? state.createdAt ?? now().toISOString(),
+      now().toISOString()
+    );
+    const descriptions = crewNodeDescriptions(createCrewWorkflow({ modelSpec: state.modelSpec }));
+    const auditor = options.auditor ?? createBrowserAuditor({ maxPages });
+    const modelClient = createModelForRun({ options, env, state });
+    const context = buildRunContext({
+      options,
+      env,
+      rootDir,
+      runDir,
+      state,
+      auditor,
+      modelClient,
       runLog,
-      descriptions,
-      activity,
       now
     });
-    if (result.status === "complete") {
-      clearActiveRun(rootDir);
-      return {
-        status: "complete",
-        runId,
-        reportDir: runDir,
-        reportPath: join(runDir, "MORNING_REPORT.html")
-      };
+    const units = new Map();
+    const summaries = new Map();
+    const trace = createRunTraceSink({ runLog, units, summaries });
+    const runtime = createCrewRuntime({ context, trace, summaries });
+    const controller = createCrewController({ runtime, store, trace });
+    const worker = createCrewWorker(controller);
+    const activity = { current: resumed ? "resumed" : "starting" };
+    runtimeHandle = setActiveRuntime({
+      runId,
+      runDir,
+      runLog,
+      releaseLock: () => lock.release()
+    });
+    if (options.heartbeatMs !== 0) {
+      runLog.startHeartbeat({
+        intervalMs: options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS,
+        describe: () => `heartbeat: ${activity.current}`
+      });
+      heartbeatStarted = true;
     }
-    return result;
+    try {
+      const result = await executeCrewLoop({
+        store,
+        runDir,
+        runId,
+        initial: state,
+        context,
+        controller,
+        worker,
+        units,
+        runLog,
+        descriptions,
+        activity,
+        now
+      });
+      if (result.status === "complete") {
+        clearActiveRun(rootDir);
+        return {
+          status: "complete",
+          runId,
+          reportDir: runDir,
+          reportPath: join(runDir, "MORNING_REPORT.html")
+        };
+      }
+      return result;
+    } finally {
+      if (heartbeatStarted) runLog.stopHeartbeat();
+      await auditor.close?.();
+    }
   } finally {
-    runLog.stopHeartbeat();
-    await auditor.close?.();
+    if (runLog && heartbeatStarted) runLog.stopHeartbeat();
+    clearActiveRuntime(runtimeHandle);
+    lock.release();
   }
 }

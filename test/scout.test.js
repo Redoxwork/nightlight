@@ -108,9 +108,9 @@ test("scanner skips a broken child page but fails when the start page fails", as
 test("scanner skips HTTP error child pages and rejects a failing start page", async () => {
   const { browser } = fakeBrowser({
     linksByUrl: {
-      "https://example.com/": ["https://example.com/missing"]
+      "https://example.com/": ["https://example.com/missing", "https://example.com/down"]
     },
-    statusByUrl: { "https://example.com/missing": 404 }
+    statusByUrl: { "https://example.com/missing": 404, "https://example.com/down": 503 }
   });
   const auditor = createBrowserAuditor({
     maxPages: 5,
@@ -120,7 +120,7 @@ test("scanner skips HTTP error child pages and rejects a failing start page", as
   const result = await auditor.scanSite(site);
   assert.equal(result.pages.length, 1);
   assert.deepEqual(result.failedPages, [
-    { url: "https://example.com/missing", error: "page returned HTTP 404" }
+    { url: "https://example.com/down", error: "page returned HTTP 503" }
   ]);
 
   const badStart = fakeBrowser({ statusByUrl: { "https://example.com/": 500 } });

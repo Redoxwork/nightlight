@@ -1,3 +1,4 @@
+import { existsSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { DurableRunController, DurableRunWorker, FileDurableRunStore, ToolRegistry } from "@future-agi/omega-core";
 import { executeCrewUnit } from "./units.js";
@@ -8,6 +9,23 @@ export function durableRunsPath(rootDir) {
 
 export function openDurableStore(rootDir) {
   return new FileDurableRunStore(durableRunsPath(rootDir));
+}
+
+export async function openDurableStoreChecked(rootDir, { now = () => new Date() } = {}) {
+  const filePath = durableRunsPath(rootDir);
+  const store = openDurableStore(rootDir);
+  try {
+    await store.list();
+    return { store, damaged: false, damagedPath: null };
+  } catch (err) {
+    let damagedPath = null;
+    if (existsSync(filePath)) {
+      const stamp = now().toISOString().replace(/[:.]/g, "-");
+      damagedPath = `${filePath}.damaged-${stamp}`;
+      renameSync(filePath, damagedPath);
+    }
+    return { store: openDurableStore(rootDir), damaged: true, damagedPath, error: err };
+  }
 }
 
 function traceMeta(units, event) {

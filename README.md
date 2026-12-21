@@ -153,6 +153,7 @@ Every variable is documented in `.env.example`:
 - `OMEGA_MODEL` - model string such as `gemini:gemini-3.5-flash` or `openrouter:google/gemini-3.5-flash` (defaults to Gemini when `GEMINI_API_KEY` is set, otherwise `echo` with no model calls).
 - `GEMINI_API_KEY`, `OPENROUTER_API_KEY` - provider keys.
 - `MAX_MODEL_CALLS` - per-run model-call budget. `0` disables model calls; when the limit is reached Nightlight pauses cleanly, records the paused durable unit and logs it. Raise the value and rerun to continue.
+- `MAX_TIRION_CALLS` - per-run Tirion fix-call budget (default `20`). `0` means Tirion is never called; when the limit is reached remaining queued findings are recorded `deferred: Tirion budget reached`, shown in the morning report, and can continue in a later run.
 - `HEARTBEAT_INTERVAL_MS` - heartbeat interval (default `300000`).
 - `TIRION_BIN`, `TIRION_TIMEOUT_MS` - Tirion executable and per-fix timeout.
 - `NIGHTLIGHT_CYCLE_MINUTES` - minutes to sleep between cycles in `--loop` mode (default `20`).
@@ -184,6 +185,16 @@ npm start -- --sites sites.example.json
 ```
 
 A completed run exits 0 and prints the report path. A budget pause exits cleanly (0) and prints the durable state location and the step where it paused. Raise `MAX_MODEL_CALLS` (or rerun without that limit) to resume from the paused durable unit.
+
+### Exit codes
+
+- `0` - run complete, already complete, or paused cleanly on the model budget.
+- `1` - fatal error (including a missing or unreadable sites file).
+- `75` - another Nightlight process already holds a fresh lock for the same `--run-id`.
+- `130` - stopped by `SIGINT`.
+- `143` - stopped by `SIGTERM`.
+
+Each run holds `runs/<run-id>/lock.json` with the process pid, hostname and a heartbeat refreshed every 30 seconds. A lock older than 2 minutes (or owned by a dead local process) is taken over, and each step is retried at most 3 times before its finding is recorded `blocked: too many attempts`.
 
 ## Pull-the-plug test
 

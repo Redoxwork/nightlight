@@ -3,25 +3,25 @@ import { EventEmitter } from "node:events";
 import test from "node:test";
 import { runTirion } from "../src/tirion.js";
 
-function fakeChild() {
+function fakeChild({ emitExitOnKill = true } = {}) {
   const child = new EventEmitter();
   const handlers = {};
-  let killedSignal = null;
+  const killedSignals = [];
   child.stdout = { on: (_event, callback) => { handlers.stdout = callback; } };
   child.stderr = { on: (_event, callback) => { handlers.stderr = callback; } };
   child.kill = (signal) => {
-    killedSignal = signal;
-    child.emit("close", null, signal);
+    killedSignals.push(signal);
+    if (emitExitOnKill) child.emit("exit", null, signal);
   };
   return {
     child,
     writeStdout: (text) => handlers.stdout?.(text),
     writeStderr: (text) => handlers.stderr?.(text),
-    killedSignal: () => killedSignal
+    killedSignals
   };
 }
 
-test("runTirion passes the required headless flags and reports success", async () => {
+test("runTirion passes the required headless flags detached and reports success", async () => {
   const fake = fakeChild();
   let captured = null;
   const promise = runTirion({
@@ -36,7 +36,7 @@ test("runTirion passes the required headless flags and reports success", async (
   });
   fake.writeStdout("hello");
   fake.writeStderr("warn");
-  fake.child.emit("close", 0, null);
+  fake.child.emit("exit", 0, null);
   const result = await promise;
   assert.equal(result.ok, true);
   assert.equal(result.exitCode, 0);
@@ -56,6 +56,7 @@ test("runTirion passes the required headless flags and reports success", async (
     "fix alt text"
   ]);
   assert.equal(captured.options.cwd, "/tmp/target");
+  assert.equal(captured.options.detached, true);
 });
 
 test("runTirion reports a non-zero exit code", async () => {
@@ -66,24 +67,39 @@ test("runTirion reports a non-zero exit code", async () => {
     timeoutMs: 5_000,
     spawnImpl: () => fake.child
   });
-  fake.child.emit("close", 2, null);
+  fake.child.emit("exit", 2, null);
   const result = await promise;
   assert.equal(result.ok, false);
   assert.equal(result.exitCode, 2);
   assert.match(result.reason, /code 2/);
 });
 
-test("runTirion kills and reports a timeout", async () => {
+test("runTirion sends SIGTERM then SIGKILL on timeout and reports the timeout", async () => {
+  const fake = fakeChild({ emitExitOnKill: false });
+  const result = await runTirion({
+    targetDir: "/tmp/target",
+    prompt: "fix",
+    timeoutMs: 10,
+    killGraceMs: 15,
+    spawnImpl: () => fake.child
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /timed out after 10ms/);
+  assert.deepEqual(fake.killedSignals, ["SIGTERM", "SIGKILL"]);
+});
+
+test("runTirion reports a timeout and settles on exit after SIGTERM", async () => {
   const fake = fakeChild();
   const result = await runTirion({
     targetDir: "/tmp/target",
     prompt: "fix",
     timeoutMs: 10,
+    killGraceMs: 5_000,
     spawnImpl: () => fake.child
   });
   assert.equal(result.ok, false);
   assert.match(result.reason, /timed out after 10ms/);
-  assert.equal(fake.killedSignal(), "SIGKILL");
+  assert.equal(fake.killedSignals[0], "SIGTERM");
 });
 
 test("runTirion reports a missing executable", async () => {

@@ -37,6 +37,10 @@ function checkoutBranch(dir, branch, timeoutMs) {
   if (branchExists) {
     return git(dir, ["checkout", branch], { timeoutMs });
   }
+  const remoteBranch = `origin/${branch}`;
+  if (git(dir, ["show-ref", "--verify", "--quiet", `refs/remotes/${remoteBranch}`]).ok) {
+    return git(dir, ["checkout", "-b", branch, "--track", remoteBranch], { timeoutMs });
+  }
   let base = "HEAD";
   for (const candidate of ["origin/HEAD", "origin/main", "origin/master"]) {
     if (git(dir, ["rev-parse", "--verify", candidate]).ok) {

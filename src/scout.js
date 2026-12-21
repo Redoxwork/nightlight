@@ -159,8 +159,11 @@ async function crawlSite(page, site, { maxPages, auditPageFn }) {
       continue;
     }
     if (response && response.status() >= 400) {
-      if (pages.length === 0) throw new Error(`page ${url} returned HTTP ${response.status()}`);
-      failedPages.push({ url, error: `page returned HTTP ${response.status()}` });
+      const status = response.status();
+      if (pages.length === 0) throw new Error(`page ${url} returned HTTP ${status}`);
+      // A missing page reached via a link is already covered by a broken-link finding.
+      if (status < 500) continue;
+      failedPages.push({ url, error: `page returned HTTP ${status}` });
       continue;
     }
     let audit;

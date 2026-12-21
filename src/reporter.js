@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { gradeSite } from "./grading.js";
 import { writeTextAtomic } from "./store.js";
-import { escapeHtml } from "./util.js";
+import { cleanErrorText, escapeHtml } from "./util.js";
 
 export function formatDuration(ms) {
   if (!Number.isFinite(ms) || ms < 0) return "0s";
@@ -21,8 +21,16 @@ function sitePageAudits(site) {
     url,
     score: page.failed ? null : page.score ?? null,
     failed: Boolean(page.failed || page.error),
-    error: page.error ?? null
+    error: page.error ? cleanErrorText(page.error) : null
   }));
+}
+
+function cleanedFinding(finding) {
+  return {
+    ...finding,
+    ...(finding.reason ? { reason: cleanErrorText(finding.reason) } : {}),
+    ...(finding.regressionDetail ? { regressionDetail: cleanErrorText(finding.regressionDetail) } : {})
+  };
 }
 
 export function buildReportData(state, { now = new Date() } = {}) {
@@ -30,7 +38,7 @@ export function buildReportData(state, { now = new Date() } = {}) {
   const startedAt = state.startedAt ?? state.createdAt ?? finishedAt;
   const durationMs = Math.max(0, Date.parse(finishedAt) - Date.parse(startedAt));
   const sites = Object.values(state.sites ?? {}).map((site) => {
-    const findings = site.findings ?? [];
+    const findings = (site.findings ?? []).map(cleanedFinding);
     const pageAudits = sitePageAudits(site);
     return {
       name: site.name,
@@ -38,14 +46,14 @@ export function buildReportData(state, { now = new Date() } = {}) {
       url: site.url,
       mode: site.mode ?? "fix",
       subdir: site.subdir ?? null,
-      error: site.error ?? null,
+      error: site.error ? cleanErrorText(site.error) : null,
       pages: Object.keys(site.pages ?? {}).length,
       grades: gradeSite(site.pages ?? {}),
       failedAudits: pageAudits.filter((page) => page.failed),
       findings,
-      pushError: site.pushError ?? null,
+      pushError: site.pushError ? cleanErrorText(site.pushError) : null,
       prUrl: site.prUrl ?? null,
-      prError: site.prError ?? null
+      prError: site.prError ? cleanErrorText(site.prError) : null
     };
   });
   const allFindings = sites.flatMap((site) => site.findings);
@@ -72,6 +80,7 @@ export function buildReportData(state, { now = new Date() } = {}) {
     rejected: byStatus("rejected"),
     blocked: byStatus("blocked"),
     skipped: byStatus("skipped"),
+    deferred: byStatus("deferred"),
     needsHuman: byStatus("needs-human")
   };
 }
@@ -79,7 +88,7 @@ export function buildReportData(state, { now = new Date() } = {}) {
 export function fallbackSummary(data) {
   return (
     `Audited ${data.sites.length} site(s): ${data.kept.length} fix(es) kept, ` +
-    `${data.rejected.length} rejected, ${data.blocked.length} blocked, ` +
+    `${data.rejected.length} rejected, ${data.blocked.length} blocked, ${(data.deferred ?? []).length} deferred, ` +
     `${data.regressions.length} regression(s) and ${data.failedAudits.length} failed audit(s), ` +
     `and ${data.needsHuman.length} item(s) need human review.`
   );
@@ -118,9 +127,9 @@ function gradeLabel(grades) {
 
 function siteNotes(site) {
   const notes = [];
-  if (site.error) notes.push(`Scan error: ${site.error}`);
-  if (site.pushError) notes.push(`Push warning: ${site.pushError}`);
-  if (site.prError) notes.push(`PR warning: ${site.prError}`);
+  if (site.error) notes.push(`Scan error: ${cleanErrorText(site.error)}`);
+  if (site.pushError) notes.push(`Push warning: ${cleanErrorText(site.pushError)}`);
+  if (site.prError) notes.push(`PR warning: ${cleanErrorText(site.prError)}`);
   if (site.prUrl) notes.push(`PR: ${site.prUrl}`);
   return notes.join("; ");
 }
@@ -157,7 +166,11 @@ export function renderMarkdown(data) {
   lines.push(
     markdownTable(
       ["Site", "Page", "Error"],
-      data.failedAudits.map((audit) => [audit.site, audit.url, audit.error ?? "scan failed"])
+      data.failedAudits.map((audit) => [
+        audit.site,
+        audit.url,
+        cleanErrorText(audit.error ?? "scan failed")
+      ])
     )
   );
   lines.push("## Regressions", "");
@@ -168,7 +181,7 @@ export function renderMarkdown(data) {
         finding.site,
         finding.pageUrl,
         finding.rule,
-        finding.regressionDetail ?? finding.triageReason ?? "previously fixed issue reappeared"
+        cleanErrorText(finding.regressionDetail ?? finding.triageReason ?? "previously fixed issue reappeared")
       ])
     )
   );
@@ -188,14 +201,24 @@ export function renderMarkdown(data) {
   lines.push(
     markdownTable(
       ["Site", "Page", "Rule", "Why"],
-      data.rejected.map((finding) => [finding.site, finding.pageUrl, finding.rule, finding.reason ?? ""])
+      data.rejected.map((finding) => [
+        finding.site,
+        finding.pageUrl,
+        finding.rule,
+        cleanErrorText(finding.reason ?? "")
+      ])
     )
   );
   lines.push("## Fixes blocked", "");
   lines.push(
     markdownTable(
       ["Site", "Page", "Rule", "Why"],
-      data.blocked.map((finding) => [finding.site, finding.pageUrl, finding.rule, finding.reason ?? ""])
+      data.blocked.map((finding) => [
+        finding.site,
+        finding.pageUrl,
+        finding.rule,
+        cleanErrorText(finding.reason ?? "")
+      ])
     )
   );
   if (data.skipped.length > 0) {
@@ -203,7 +226,27 @@ export function renderMarkdown(data) {
     lines.push(
       markdownTable(
         ["Site", "Page", "Rule", "Why"],
-        data.skipped.map((finding) => [finding.site, finding.pageUrl, finding.rule, finding.reason ?? ""])
+        data.skipped.map((finding) => [
+          finding.site,
+          finding.pageUrl,
+          finding.rule,
+          cleanErrorText(finding.reason ?? "")
+        ])
+      )
+    );
+  }
+  const deferred = data.deferred ?? [];
+  if (deferred.length > 0) {
+    lines.push("## Deferred (Tirion budget reached)", "");
+    lines.push(
+      markdownTable(
+        ["Site", "Page", "Rule", "Why"],
+        deferred.map((finding) => [
+          finding.site,
+          finding.pageUrl,
+          finding.rule,
+          cleanErrorText(finding.reason ?? "Tirion budget reached")
+        ])
       )
     );
   }
@@ -256,12 +299,12 @@ export function renderHtml(data) {
       escapeHtml(finding.site),
       escapeHtml(finding.pageUrl),
       escapeHtml(finding.rule),
-      escapeHtml(finding[key] ?? finding.reason ?? finding.help ?? "")
+      escapeHtml(cleanErrorText(finding[key] ?? finding.reason ?? finding.help ?? ""))
     ]);
   const failedRows = data.failedAudits.map((audit) => [
     escapeHtml(audit.site),
     escapeHtml(audit.url),
-    escapeHtml(audit.error ?? "scan failed")
+    escapeHtml(cleanErrorText(audit.error ?? "scan failed"))
   ]);
   const sections = [
     ["Failed audits", failedRows, "No failed audits."],
@@ -273,6 +316,14 @@ export function renderHtml(data) {
   ];
   if (data.skipped.length > 0) {
     sections.splice(5, 0, ["Skipped (dry run)", findingRows(data.skipped, "reason"), "No fixes skipped."]);
+  }
+  const deferred = data.deferred ?? [];
+  if (deferred.length > 0) {
+    sections.splice(5, 0, [
+      "Deferred (Tirion budget reached)",
+      findingRows(deferred, "reason"),
+      "No fixes were deferred."
+    ]);
   }
   const sectionHtml = sections
     .map(
