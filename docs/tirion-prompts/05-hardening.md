@@ -20,4 +20,8 @@ Hardening pass. We attacked Nightlight with a fake Tirion, a local target repo, 
 
 10. Fatal errors exit with code 1, budget pauses with code 0, and "already running" with code 75. Document the exit codes and the new env vars (MAX_TIRION_CALLS) in README.md and .env.example.
 
+11. A fresh clone ignores the already-pushed fix branch (src/git.js checkoutBranch). When the local branch does not exist but origin/<branch> does, check it out tracking origin/<branch> instead of creating it from origin/main, so a second machine continues the same branch and its push fast-forwards. Test with a local bare repo.
+
+12. The fix branch name changes at midnight. Use the run's start date (saved in the run state) for nightlight/<site>-<date>, not the current date, so a night run that crosses midnight keeps one branch and one pull request.
+
 Run npm run lint and npm run coverage and make sure both pass. Do not create git commits yourself. Do not add any AI attribution or co-author lines anywhere.
