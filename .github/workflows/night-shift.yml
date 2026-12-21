@@ -35,6 +35,10 @@ env:
   TIRION_BUILD_PROVIDER_PROFILE: openrouter
   TIRION_BUILD_BASE_MODEL: deepseek/deepseek-v4.1-flash-1214
   MAX_MODEL_CALLS: "60"
+  MAX_TIRION_CALLS: "16"
+  # Keep Omega's store key with the checkpoints so the second shift,
+  # on a fresh machine, can read the first shift's encrypted state.
+  OMEGA_HOME: .nightlight/omega-home
   NIGHTLIGHT_CYCLE_MINUTES: ${{ inputs.cycle_minutes || '20' }}
   HOURS: ${{ inputs.hours_per_shift || '3.25' }}
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -58,8 +62,10 @@ jobs:
         with:
           name: nightlight-state
           include-hidden-files: true
+          retention-days: 2
           path: |
             .nightlight/
+            !.nightlight/targets/
             runs/
 
   second-shift:
@@ -75,6 +81,10 @@ jobs:
         with:
           name: nightlight-state
           path: .
+      - name: Lock down the restored store key
+        run: |
+          chmod 700 .nightlight/omega-home 2>/dev/null || true
+          chmod 600 .nightlight/omega-home/store.key .nightlight/*.key 2>/dev/null || true
       - name: Resume the same run (second shift)
         run: node src/cli.js --loop --hours "$HOURS" --run-id "${{ needs.first-shift.outputs.run_id }}"
       - name: Commit the run log and morning report
