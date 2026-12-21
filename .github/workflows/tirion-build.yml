@@ -45,7 +45,6 @@ jobs:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       GOOGLE_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      TIRION_HOME: ${{ runner.temp }}/tirion-home
       TIRION_BUILD_PROVIDER_PROFILE: ${{ inputs.provider }}
       TIRION_BUILD_BASE_MODEL: ${{ inputs.model }}
     steps:
@@ -59,6 +58,7 @@ jobs:
         run: |
           curl -fsSL https://raw.githubusercontent.com/tirioncode/tirion/main/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "TIRION_HOME=$RUNNER_TEMP/tirion-home" >> "$GITHUB_ENV"
 
       - name: Store provider keys for Tirion
         run: |
