@@ -1,0 +1,99 @@
+name: Pull the Plug
+
+# Real pull-the-plug test on GitHub Actions with real Tirion:
+# start the crew, SIGKILL its whole process group while Tirion is in the
+# middle of a fix, restart it with the same run id, and keep the log that
+# shows where it resumed. Uses its own site entry, so it never touches the
+# Night Shift's fix branch, and opens no pull request.
+
+on:
+  workflow_dispatch:
+    inputs:
+      kill_at_fix:
+        description: "Kill while Tirion is working on this fix number"
+        type: string
+        default: "3"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pull-the-plug
+  cancel-in-progress: false
+
+env:
+  OMEGA_MODEL: openrouter:deepseek/deepseek-v4.1-flash-1214
+  OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+  GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+  TIRION_BUILD_PROVIDER_PROFILE: openrouter
+  TIRION_BUILD_BASE_MODEL: deepseek/deepseek-v4.1-flash-1214
+  MAX_MODEL_CALLS: "20"
+  MAX_TIRION_CALLS: "10"
+  HEARTBEAT_INTERVAL_MS: "60000"
+  OMEGA_HOME: .nightlight/omega-home
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  plug:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/nightlight-setup
+      - name: Start the crew, pull the plug mid-fix, restart
+        env:
+          KILL_AT: ${{ inputs.kill_at_fix }}
+        run: |
+          set -u
+          RUN_ID="plug-$(date -u +%Y%m%d-%H%M)"
+          echo "RUN_ID=$RUN_ID" >> "$GITHUB_ENV"
+          LOG="runs/$RUN_ID/run.log"
+          # Old plug-test branches would make the fixes look already done.
+          for b in $(git ls-remote --heads origin 'nightlight/crumb-co-plug-test-*' | awk '{print $2}' | sed 's#refs/heads/##'); do
+            git push origin --delete "$b"
+          done
+          # Run 1 in its own process group so the kill takes Tirion down too.
+          unset GH_TOKEN
+          setsid node src/cli.js --sites sites.plug.json --run-id "$RUN_ID" > run1.out 2>&1 &
+          PID=$!
+          echo "$(date -u +%T) started crew pid $PID"
+          for i in $(seq 1 600); do
+            if grep -q "start fixer .* fix $KILL_AT of" "$LOG" 2>/dev/null; then break; fi
+            if ! kill -0 "$PID" 2>/dev/null; then echo "crew finished before fix $KILL_AT"; break; fi
+            sleep 1
+          done
+          sleep 8
+          echo "$(date -u +%T) PULLING THE PLUG: kill -9 on process group $PID (crew + Tirion)"
+          ps -o pid,pgid,cmd --forest -g "$PID" || true
+          kill -9 -- "-$PID" || true
+          sleep 3
+          echo "$(date -u +%T) processes left in that group: $(ps -o pid= -g "$PID" | wc -l)"
+          echo "---- run.log at the moment of the kill ----"
+          cat "$LOG"
+          echo "---- restarting with the same run id ----"
+          node src/cli.js --sites sites.plug.json --run-id "$RUN_ID" > run2.out 2>&1
+          echo "$(date -u +%T) restarted run finished with exit $?"
+          echo "---- full run.log ----"
+          cat "$LOG"
+          echo "---- resume evidence ----"
+          grep -E "resumed|stale lock|took over" "$LOG" || true
+
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pull-the-plug
+          path: |
+            runs/
+            run1.out
+            run2.out
+
+      - name: Commit the run log and clean up the test branch
+        if: always()
+        run: |
+          git config user.name "Redoxwork"
+          git config user.email "davidwork5366@gmail.com"
+          git add -f "runs/$RUN_ID"
+          git commit -m "Pull-the-plug run log: $RUN_ID" || exit 0
+          git pull --rebase -q origin main
+          git push

@@ -1,0 +1,11 @@
+{
+  "sites": [
+    {
+      "name": "Crumb & Co plug test",
+      "url": "https://redoxwork.github.io/nightlight/demo-site/",
+      "repo": "https://github.com/Redoxwork/nightlight.git",
+      "subdir": "demo-site",
+      "mode": "fix"
+    }
+  ]
+}
