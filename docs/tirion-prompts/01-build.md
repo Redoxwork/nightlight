@@ -13,7 +13,7 @@ Durability: checkpoint after every single step to disk (Omega FileDurableRunStor
 
 Unattended mode: agents must never ask questions during a run. Add a --loop flag that repeats the full cycle until an --hours limit, and a budget guard (MAX_MODEL_CALLS env var) that stops cleanly and logs where it paused. Add a --dry-run flag that skips Tirion and pushes, for local testing.
 
-Models: read OMEGA_MODEL from env (vendor:model strings, for example gemini:gemini-2.5-flash). Support GEMINI_API_KEY and OPENROUTER_API_KEY.
+Models: read OMEGA_MODEL from env (vendor:model strings, for example gemini:gemini-3.5-flash). Support GEMINI_API_KEY and OPENROUTER_API_KEY.
 
 Also add:
 - README.md: what each agent does, how they hand work to each other, setup, how to run, and how to run the pull-the-plug test (kill mid-run, restart, confirm it resumes from the last saved step).
