@@ -1,0 +1,95 @@
+name: Tirion Build
+
+# Runs Tirion (Sonar's coding agent) headless on a GitHub runner so the
+# project can be built without a local PC. Tirion writes the code; this
+# workflow only installs it, hands it a prompt file, saves the session log
+# and commits the result.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "help = print Tirion's CLI help only, build = run a prompt"
+        type: choice
+        options: [help, build]
+        default: help
+      prompt_file:
+        description: "Prompt file for build mode"
+        type: string
+        default: docs/tirion-prompts/01-build.md
+      extra_args:
+        description: "Extra Tirion arguments (for example a model flag)"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tirion-build
+  cancel-in-progress: false
+
+jobs:
+  tirion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      TIRION_HOME: ${{ github.workspace }}/../.tirion-home
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Tirion CLI
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/tirioncode/tirion/main/install.sh | sh
+          for d in "$HOME/.local/bin" "$HOME/.tirion/bin" "$HOME/bin"; do
+            [ -d "$d" ] && echo "$d" >> "$GITHUB_PATH"
+          done
+
+      - name: Show Tirion help
+        if: inputs.mode == 'help'
+        run: |
+          tirion --version
+          echo "===== tirion --help ====="
+          tirion --help || true
+          echo "===== tirion help ====="
+          tirion help || true
+          for t in providers provider models model headless prompt config settings auth login; do
+            echo "===== tirion help $t ====="
+            tirion help "$t" 2>&1 | head -200 || true
+          done
+
+      - name: Run Tirion on the prompt
+        if: inputs.mode == 'build'
+        env:
+          PROMPT_FILE: ${{ inputs.prompt_file }}
+          EXTRA_ARGS: ${{ inputs.extra_args }}
+        run: |
+          mkdir -p docs/tirion-sessions
+          stamp=$(date -u +%Y%m%dT%H%M%SZ)
+          log="docs/tirion-sessions/${stamp}-$(basename "$PROMPT_FILE" .md).log"
+          echo "SESSION_LOG=$log" >> "$GITHUB_ENV"
+          # shellcheck disable=SC2086
+          tirion --cd "$GITHUB_WORKSPACE" --mode build --access workspace \
+            --prompt-permission-mode allow-and-record \
+            --prompt "@$PROMPT_FILE" $EXTRA_ARGS 2>&1 | tee "$log"
+
+      - name: Commit Tirion's work
+        if: inputs.mode == 'build'
+        env:
+          PROMPT_FILE: ${{ inputs.prompt_file }}
+        run: |
+          git config user.name "Redoxwork"
+          git config user.email "davidwork5366@gmail.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Tirion made no changes."
+            exit 0
+          fi
+          git commit -m "Tirion build: $(basename "$PROMPT_FILE" .md)"
+          git push
