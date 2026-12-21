@@ -1,0 +1,33 @@
+name: Nightlight setup
+description: Node, dependencies, Chromium, Tirion and provider keys for a Night Shift job
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v5
+      with:
+        node-version: "22"
+        cache: npm
+
+    - name: Install dependencies and Chromium
+      shell: bash
+      run: |
+        npm ci --no-audit --no-fund
+        npx playwright install --with-deps chromium
+
+    - name: Install Tirion and store keys
+      shell: bash
+      run: |
+        curl -fsSL https://raw.githubusercontent.com/tirioncode/tirion/main/install.sh | sh
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        echo "TIRION_HOME=$RUNNER_TEMP/tirion-home" >> "$GITHUB_ENV"
+        export PATH="$HOME/.local/bin:$PATH" TIRION_HOME="$RUNNER_TEMP/tirion-home"
+        printenv OPENROUTER_API_KEY | tirion auth set openrouter
+        if [ -n "$GEMINI_API_KEY" ]; then printenv GEMINI_API_KEY | tirion auth set google; fi
+
+    - name: Let the Fixer push branches
+      shell: bash
+      run: |
+        git config --global user.name "Redoxwork"
+        git config --global user.email "davidwork5366@gmail.com"
+        git config --global url."https://x-access-token:${GH_TOKEN}@github.com/".insteadOf "https://github.com/"

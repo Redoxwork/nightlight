@@ -1,0 +1,90 @@
+name: Night Shift
+
+# Runs the Nightlight crew unattended for 6+ hours as two back-to-back
+# jobs (GitHub caps one job at 6 hours). The second job restores the first
+# job's Omega checkpoints on a fresh machine and resumes the same run, then
+# commits the run log and morning report to the repo.
+
+on:
+  workflow_dispatch:
+    inputs:
+      hours_per_shift:
+        description: "Hours per job (two jobs run back to back)"
+        type: string
+        default: "3.25"
+      cycle_minutes:
+        description: "Minutes between audit cycles"
+        type: string
+        default: "20"
+  # To run every night, add:
+  # schedule:
+  #   - cron: "0 21 * * *"   # 22:00 Lagos time
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: night-shift
+  cancel-in-progress: false
+
+env:
+  OMEGA_MODEL: openrouter:deepseek/deepseek-v4.1-flash-1214
+  OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+  GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+  TIRION_BUILD_PROVIDER_PROFILE: openrouter
+  TIRION_BUILD_BASE_MODEL: deepseek/deepseek-v4.1-flash-1214
+  MAX_MODEL_CALLS: "60"
+  NIGHTLIGHT_CYCLE_MINUTES: ${{ inputs.cycle_minutes || '20' }}
+  HOURS: ${{ inputs.hours_per_shift || '3.25' }}
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  first-shift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    outputs:
+      run_id: ${{ steps.id.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/nightlight-setup
+      - id: id
+        run: echo "run_id=night-$(date -u +%Y%m%d-%H%M)" >> "$GITHUB_OUTPUT"
+      - name: Run the crew (first shift)
+        run: node src/cli.js --loop --hours "$HOURS" --run-id "${{ steps.id.outputs.run_id }}"
+      - name: Hand state to the next shift
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightlight-state
+          include-hidden-files: true
+          path: |
+            .nightlight/
+            runs/
+
+  second-shift:
+    needs: first-shift
+    if: always() && needs.first-shift.outputs.run_id != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/nightlight-setup
+      - name: Restore the first shift's state
+        uses: actions/download-artifact@v4
+        with:
+          name: nightlight-state
+          path: .
+      - name: Resume the same run (second shift)
+        run: node src/cli.js --loop --hours "$HOURS" --run-id "${{ needs.first-shift.outputs.run_id }}"
+      - name: Commit the run log and morning report
+        if: always()
+        env:
+          RUN_ID: ${{ needs.first-shift.outputs.run_id }}
+        run: |
+          git config user.name "Redoxwork"
+          git config user.email "davidwork5366@gmail.com"
+          git add -f "runs/$RUN_ID"
+          git commit -m "Night Shift run log: $RUN_ID" || exit 0
+          git pull --rebase -q origin main
+          git push
