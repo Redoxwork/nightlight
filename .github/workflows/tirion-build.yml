@@ -60,6 +60,12 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "TIRION_HOME=$RUNNER_TEMP/tirion-home" >> "$GITHUB_ENV"
 
+      - name: Install Chromium for Playwright
+        if: inputs.mode == 'build'
+        run: |
+          npm ci --no-audit --no-fund || true
+          npx --yes playwright install --with-deps chromium
+
       - name: Store provider keys for Tirion
         run: |
           [ -n "$GEMINI_API_KEY" ] && printenv GEMINI_API_KEY | tirion auth set google
