@@ -1,0 +1,144 @@
+[
+ {
+  "id": "s1",
+  "say": [
+   "What if you could ship\u2026 while you sleep?",
+   "That's basically what I wanted to build with Nightlight.",
+   "Five agents clock in when I clock out.",
+   "And by the time I'm back, the work is done, checked, and waiting for me."
+  ],
+  "cap": [
+   "What if you could ship\u2026 while you sleep?",
+   "That's basically what I wanted to build with Nightlight.",
+   "Five agents clock in when I clock out.",
+   "And by the time I'm back, the work is done, checked, and waiting for me."
+  ]
+ },
+ {
+  "id": "s2",
+  "say": [
+   "So, this is Crumb and Co.",
+   "I used it as the website for the demo.",
+   "There are a few things wrong with it. Some images don't have alt text, one of the form fields has no label, there's a dead link, and some of the text is difficult to read.",
+   "Nothing too complicated, but these are things that should be fixed.",
+   "The website starts with a D grade."
+  ],
+  "cap": [
+   "So, this is Crumb & Co.",
+   "I used it as the website for the demo.",
+   "There are a few things wrong with it. Some images don't have alt text, one of the form fields has no label, there's a dead link, and some of the text is difficult to read.",
+   "Nothing too complicated, but these are things that should be fixed.",
+   "The website starts with a D grade."
+  ]
+ },
+ {
+  "id": "s3",
+  "say": [
+   "Now, I didn't build all of this myself.",
+   "I used Teeryon to build the project.",
+   "It handled ten headless builds and a hundred and twenty-five tests.",
+   "I also checked it with Sonar Cube, and the quality gate passed.",
+   "So, the project was built, tested, and ready to go."
+  ],
+  "cap": [
+   "Now, I didn't build all of this myself.",
+   "I used Tirion to build the project.",
+   "It handled 10 headless builds and 125 tests.",
+   "I also checked it with SonarQube, and the quality gate passed.",
+   "So, the project was built, tested, and ready to go."
+  ]
+ },
+ {
+  "id": "s4",
+  "say": [
+   "Let me quickly show you how the agents work together.",
+   "Scout goes through the website and finds issues.",
+   "Triage looks at those issues and decides which ones are safe to fix.",
+   "Fixer then sends the work to Teeryon.",
+   "Once that's done, Gatekeeper checks the changes to make sure they actually work.",
+   "Reporter prepares the final report, and Omega keeps track of every step.",
+   "So everyone has a job, and they all work together."
+  ],
+  "cap": [
+   "Let me quickly show you how the agents work together.",
+   "Scout goes through the website and finds issues.",
+   "Triage looks at those issues and decides which ones are safe to fix.",
+   "Fixer then sends the work to Tirion.",
+   "Once that's done, Gatekeeper checks the changes to make sure they actually work.",
+   "Reporter prepares the final report, and Omega keeps track of every step.",
+   "So everyone has a job, and they all work together."
+  ]
+ },
+ {
+  "id": "s5",
+  "say": [
+   "Once everything was set up, I just let it run.",
+   "I didn't need to sit there and watch it.",
+   "Here's one of the fixes. Fix three of eight was accepted, and the score went from seventy-five to ninety.",
+   "Of course, not every fix is accepted.",
+   "If something doesn't work, the system rejects it and tries again.",
+   "It gets two attempts. If it still can't fix the problem, it leaves it for a human to handle.",
+   "I'd rather it admit that something needs attention than pretend it's fixed."
+  ],
+  "cap": [
+   "Once everything was set up, I just let it run.",
+   "I didn't need to sit there and watch it.",
+   "Here's one of the fixes. Fix 3 of 8 was accepted, and the score went from 75 to 90.",
+   "Of course, not every fix is accepted.",
+   "If something doesn't work, the system rejects it and tries again.",
+   "It gets two attempts. If it still can't fix the problem, it leaves it for a human to handle.",
+   "I'd rather it admit that something needs attention than pretend it's fixed."
+  ]
+ },
+ {
+  "id": "s6",
+  "say": [
+   "Now, I also wanted to see what would happen if the system suddenly stopped working.",
+   "So I actually killed it in the middle of a fix.",
+   "After restarting it, Nightlight didn't start the whole process again.",
+   "It picked up from step nineteen, exactly where it had saved its progress.",
+   "And at ten past eight in the evening, I had a completely new machine take over the same job and continue where the previous one stopped.",
+   "That's the part I really wanted to get right."
+  ],
+  "cap": [
+   "Now, I also wanted to see what would happen if the system suddenly stopped working.",
+   "So I actually killed it in the middle of a fix.",
+   "After restarting it, Nightlight didn't start the whole process again.",
+   "It picked up from step 19, exactly where it had saved its progress.",
+   "And at 8:10 PM, I had a completely new machine take over the same job and continue where the previous one stopped.",
+   "That's the part I really wanted to get right."
+  ]
+ },
+ {
+  "id": "s7",
+  "say": [
+   "And here's the result.",
+   "The website went from a D to an A.",
+   "Eight fixes, one pull request.",
+   "I also ran it against my own portfolio, and it found two real issues.",
+   "But I didn't want it making changes to everything without my approval, so it left those for me to review."
+  ],
+  "cap": [
+   "And here's the result.",
+   "The website went from a D to an A.",
+   "8 fixes, one pull request.",
+   "I also ran it against my own portfolio, and it found 2 real issues.",
+   "But I didn't want it making changes to everything without my approval, so it left those for me to review."
+  ]
+ },
+ {
+  "id": "s8",
+  "say": [
+   "So, after six and a half hours of running unattended, all I had to do was wake up and review one P R.",
+   "That's pretty much the whole idea behind Nightlight.",
+   "Nightlight.",
+   "You sleep. It ships."
+  ],
+  "cap": [
+   "So, after 6.5 hours of running unattended, all I had to do was wake up and review one PR.",
+   "That's pretty much the whole idea behind Nightlight.",
+   "Nightlight.",
+   "You sleep. It ships."
+  ]
+ }
+]

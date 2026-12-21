@@ -1,0 +1,45 @@
+{"step":1,"timestamp":"2026-12-21T18:35:22.611Z","agent":"scout","description":"start scout Crumb & Co plug test: crawl and audit pages"}
+{"step":2,"timestamp":"2026-12-21T18:35:22.612Z","agent":"scout","description":"audited live site"}
+{"step":3,"timestamp":"2026-12-21T18:35:26.683Z","agent":"scout","description":"finish scanned 3 page(s) on Crumb & Co plug test: 8 finding(s)"}
+{"step":4,"timestamp":"2026-12-21T18:35:26.691Z","agent":"triage","description":"start triage Crumb & Co plug test: rank findings and write triage note"}
+{"step":5,"timestamp":"2026-12-21T18:35:31.445Z","agent":"triage","description":"finish ranked 8 finding(s) on Crumb & Co plug test: 8 queued, 0 needs-human"}
+{"step":6,"timestamp":"2026-12-21T18:35:31.455Z","agent":"fixer","description":"start fixer Crumb & Co plug test fix 1 of 8: image-alt on https://redoxwork.github.io/nightlight/demo-site/"}
+{"step":7,"timestamp":"2026-12-21T18:35:38.805Z","agent":"fixer","description":"finish fix 1 of 8 applied by Tirion: image-alt on https://redoxwork.github.io/nightlight/demo-site/"}
+{"step":8,"timestamp":"2026-12-21T18:35:38.812Z","agent":"gatekeeper","description":"start gatekeeper Crumb & Co plug test fix 1 of 8: image-alt on https://redoxwork.github.io/nightlight/demo-site/"}
+{"step":9,"timestamp":"2026-12-21T18:35:40.591Z","agent":"gatekeeper","description":"finish kept fix 1 of 8: image-alt on https://redoxwork.github.io/nightlight/demo-site/ (score 55 -> 70)"}
+{"step":10,"timestamp":"2026-12-21T18:35:40.598Z","agent":"fixer","description":"start fixer Crumb & Co plug test fix 2 of 8: image-alt on https://redoxwork.github.io/nightlight/demo-site/"}
+{"step":11,"timestamp":"2026-12-21T18:35:46.121Z","agent":"fixer","description":"finish fix 2 of 8 applied by Tirion: image-alt on https://redoxwork.github.io/nightlight/demo-site/"}
+{"step":12,"timestamp":"2026-12-21T18:35:46.129Z","agent":"gatekeeper","description":"start gatekeeper Crumb & Co plug test fix 2 of 8: image-alt on https://redoxwork.github.io/nightlight/demo-site/"}
+{"step":13,"timestamp":"2026-12-21T18:35:47.886Z","agent":"gatekeeper","description":"finish kept fix 2 of 8: image-alt on https://redoxwork.github.io/nightlight/demo-site/ (score 70 -> 85)"}
+{"step":14,"timestamp":"2026-12-21T18:35:47.897Z","agent":"fixer","description":"start fixer Crumb & Co plug test fix 3 of 8: image-alt on https://redoxwork.github.io/nightlight/demo-site/about.html"}
+{"step":15,"timestamp":"2026-12-21T18:35:52.972Z","agent":"fixer","description":"finish fix 3 of 8 applied by Tirion: image-alt on https://redoxwork.github.io/nightlight/demo-site/about.html"}
+{"step":16,"timestamp":"2026-12-21T18:35:52.981Z","agent":"gatekeeper","description":"start gatekeeper Crumb & Co plug test fix 3 of 8: image-alt on https://redoxwork.github.io/nightlight/demo-site/about.html"}
+{"step":17,"timestamp":"2026-12-21T18:35:54.802Z","agent":"gatekeeper","description":"finish kept fix 3 of 8: image-alt on https://redoxwork.github.io/nightlight/demo-site/about.html (score 75 -> 90)"}
+{"step":18,"timestamp":"2026-12-21T18:35:54.815Z","agent":"fixer","description":"start fixer Crumb & Co plug test fix 4 of 8: label on https://redoxwork.github.io/nightlight/demo-site/contact.html"}
+{"step":19,"timestamp":"2026-12-21T18:36:00.725Z","agent":"system","description":"took over stale lock from pid 3085"}
+{"step":20,"timestamp":"2026-12-21T18:36:00.736Z","agent":"system","description":"resumed from step 19 (run plug-20261221-1835)"}
+{"step":21,"timestamp":"2026-12-21T18:36:00.757Z","agent":"fixer","description":"resume fixer Crumb & Co plug test fix 4 of 8: label on https://redoxwork.github.io/nightlight/demo-site/contact.html after crash"}
+{"step":22,"timestamp":"2026-12-21T18:36:00.762Z","agent":"fixer","description":"start fixer Crumb & Co plug test fix 4 of 8: label on https://redoxwork.github.io/nightlight/demo-site/contact.html"}
+{"step":23,"timestamp":"2026-12-21T18:36:07.498Z","agent":"fixer","description":"finish fix 4 of 8 applied by Tirion: label on https://redoxwork.github.io/nightlight/demo-site/contact.html"}
+{"step":24,"timestamp":"2026-12-21T18:36:07.507Z","agent":"gatekeeper","description":"start gatekeeper Crumb & Co plug test fix 4 of 8: label on https://redoxwork.github.io/nightlight/demo-site/contact.html"}
+{"step":25,"timestamp":"2026-12-21T18:36:09.402Z","agent":"gatekeeper","description":"finish kept fix 4 of 8: label on https://redoxwork.github.io/nightlight/demo-site/contact.html (score 75 -> 90)"}
+{"step":26,"timestamp":"2026-12-21T18:36:09.410Z","agent":"fixer","description":"start fixer Crumb & Co plug test fix 5 of 8: broken-internal-link on https://redoxwork.github.io/nightlight/demo-site/"}
+{"step":27,"timestamp":"2026-12-21T18:36:15.837Z","agent":"fixer","description":"finish fix 5 of 8 applied by Tirion: broken-internal-link on https://redoxwork.github.io/nightlight/demo-site/"}
+{"step":28,"timestamp":"2026-12-21T18:36:15.845Z","agent":"gatekeeper","description":"start gatekeeper Crumb & Co plug test fix 5 of 8: broken-internal-link on https://redoxwork.github.io/nightlight/demo-site/"}
+{"step":29,"timestamp":"2026-12-21T18:36:17.601Z","agent":"gatekeeper","description":"finish kept fix 5 of 8: broken-internal-link on https://redoxwork.github.io/nightlight/demo-site/ (score 85 -> 90)"}
+{"step":30,"timestamp":"2026-12-21T18:36:17.627Z","agent":"fixer","description":"start fixer Crumb & Co plug test fix 6 of 8: color-contrast on https://redoxwork.github.io/nightlight/demo-site/"}
+{"step":31,"timestamp":"2026-12-21T18:36:24.587Z","agent":"fixer","description":"finish fix 6 of 8 applied by Tirion: color-contrast on https://redoxwork.github.io/nightlight/demo-site/"}
+{"step":32,"timestamp":"2026-12-21T18:36:24.598Z","agent":"gatekeeper","description":"start gatekeeper Crumb & Co plug test fix 6 of 8: color-contrast on https://redoxwork.github.io/nightlight/demo-site/"}
+{"step":33,"timestamp":"2026-12-21T18:36:26.357Z","agent":"gatekeeper","description":"finish kept fix 6 of 8: color-contrast on https://redoxwork.github.io/nightlight/demo-site/ (score 90 -> 100)"}
+{"step":34,"timestamp":"2026-12-21T18:36:26.367Z","agent":"fixer","description":"start fixer Crumb & Co plug test fix 7 of 8: document-title on https://redoxwork.github.io/nightlight/demo-site/contact.html"}
+{"step":35,"timestamp":"2026-12-21T18:36:35.554Z","agent":"fixer","description":"finish fix 7 of 8 applied by Tirion: document-title on https://redoxwork.github.io/nightlight/demo-site/contact.html"}
+{"step":36,"timestamp":"2026-12-21T18:36:35.564Z","agent":"gatekeeper","description":"start gatekeeper Crumb & Co plug test fix 7 of 8: document-title on https://redoxwork.github.io/nightlight/demo-site/contact.html"}
+{"step":37,"timestamp":"2026-12-21T18:36:37.298Z","agent":"gatekeeper","description":"finish kept fix 7 of 8: document-title on https://redoxwork.github.io/nightlight/demo-site/contact.html (score 90 -> 100)"}
+{"step":38,"timestamp":"2026-12-21T18:36:37.329Z","agent":"fixer","description":"start fixer Crumb & Co plug test fix 8 of 8: html-has-lang on https://redoxwork.github.io/nightlight/demo-site/about.html"}
+{"step":39,"timestamp":"2026-12-21T18:36:42.437Z","agent":"fixer","description":"finish fix 8 of 8 applied by Tirion: html-has-lang on https://redoxwork.github.io/nightlight/demo-site/about.html"}
+{"step":40,"timestamp":"2026-12-21T18:36:42.446Z","agent":"gatekeeper","description":"start gatekeeper Crumb & Co plug test fix 8 of 8: html-has-lang on https://redoxwork.github.io/nightlight/demo-site/about.html"}
+{"step":41,"timestamp":"2026-12-21T18:36:44.175Z","agent":"gatekeeper","description":"finish kept fix 8 of 8: html-has-lang on https://redoxwork.github.io/nightlight/demo-site/about.html (score 90 -> 100)"}
+{"step":42,"timestamp":"2026-12-21T18:36:44.186Z","agent":"fixer","description":"start fixer Crumb & Co plug test: finalize fixes and push branch"}
+{"step":43,"timestamp":"2026-12-21T18:36:45.616Z","agent":"fixer","description":"finish pushed branch nightlight/crumb-co-plug-test-2026-12-21 for Crumb & Co plug test; finished Crumb & Co plug test: 8 kept, 0 rejected, 0 blocked, 0 skipped"}
+{"step":44,"timestamp":"2026-12-21T18:36:45.627Z","agent":"report","description":"start report: write morning report for 1 site(s)"}
+{"step":45,"timestamp":"2026-12-21T18:36:46.777Z","agent":"report","description":"finish wrote morning report for 1 site(s): The Crumb & Co plug test improved from grade D to grade A after all 8 fixes were kept, with 0 rejected, blocked, regressed, or failed audit…"}

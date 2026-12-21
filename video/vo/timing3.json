@@ -1,0 +1,257 @@
+{
+ "s1": {
+  "dur": 13.19,
+  "lines": [
+   {
+    "start": 0.0,
+    "end": 1.94,
+    "text": "What if you could ship\u2026 while you sleep?"
+   },
+   {
+    "start": 2.36,
+    "end": 5.32,
+    "text": "That's basically what I wanted to build with Nightlight."
+   },
+   {
+    "start": 5.74,
+    "end": 8.04,
+    "text": "Five agents clock in when I clock out."
+   },
+   {
+    "start": 8.46,
+    "end": 12.52,
+    "text": "And by the time I'm back, the work is done, checked, and waiting for me."
+   }
+  ]
+ },
+ "s2": {
+  "dur": 23.17,
+  "lines": [
+   {
+    "start": 0.0,
+    "end": 1.58,
+    "text": "So, this is Crumb & Co."
+   },
+   {
+    "start": 2.0,
+    "end": 4.48,
+    "text": "I used it as the website for the demo."
+   },
+   {
+    "start": 4.9,
+    "end": 15.71,
+    "text": "There are a few things wrong with it. Some images don't have alt text, one of the form fields has no label, there's a dead link, and some of the text is difficult to read."
+   },
+   {
+    "start": 16.13,
+    "end": 20.08,
+    "text": "Nothing too complicated, but these are things that should be fixed."
+   },
+   {
+    "start": 20.5,
+    "end": 22.5,
+    "text": "The website starts with a D grade."
+   }
+  ]
+ },
+ "s3": {
+  "dur": 18.29,
+  "lines": [
+   {
+    "start": 0.0,
+    "end": 2.39,
+    "text": "Now, I didn't build all of this myself."
+   },
+   {
+    "start": 2.81,
+    "end": 4.98,
+    "text": "I used Tirion to build the project."
+   },
+   {
+    "start": 5.4,
+    "end": 9.56,
+    "text": "It handled 10 headless builds and 125 tests."
+   },
+   {
+    "start": 9.98,
+    "end": 14.01,
+    "text": "I also checked it with SonarQube, and the quality gate passed."
+   },
+   {
+    "start": 14.43,
+    "end": 17.62,
+    "text": "So, the project was built, tested, and ready to go."
+   }
+  ]
+ },
+ "s4": {
+  "dur": 28.45,
+  "lines": [
+   {
+    "start": 0.0,
+    "end": 2.89,
+    "text": "Let me quickly show you how the agents work together."
+   },
+   {
+    "start": 3.31,
+    "end": 6.02,
+    "text": "Scout goes through the website and finds issues."
+   },
+   {
+    "start": 6.44,
+    "end": 10.8,
+    "text": "Triage looks at those issues and decides which ones are safe to fix."
+   },
+   {
+    "start": 11.22,
+    "end": 13.64,
+    "text": "Fixer then sends the work to Tirion."
+   },
+   {
+    "start": 14.06,
+    "end": 18.78,
+    "text": "Once that's done, Gatekeeper checks the changes to make sure they actually work."
+   },
+   {
+    "start": 19.2,
+    "end": 24.16,
+    "text": "Reporter prepares the final report, and Omega keeps track of every step."
+   },
+   {
+    "start": 24.58,
+    "end": 27.78,
+    "text": "So everyone has a job, and they all work together."
+   }
+  ]
+ },
+ "s5": {
+  "dur": 30.85,
+  "lines": [
+   {
+    "start": 0.0,
+    "end": 2.87,
+    "text": "Once everything was set up, I just let it run."
+   },
+   {
+    "start": 3.29,
+    "end": 5.17,
+    "text": "I didn't need to sit there and watch it."
+   },
+   {
+    "start": 5.59,
+    "end": 12.17,
+    "text": "Here's one of the fixes. Fix 3 of 8 was accepted, and the score went from 75 to 90."
+   },
+   {
+    "start": 12.59,
+    "end": 14.97,
+    "text": "Of course, not every fix is accepted."
+   },
+   {
+    "start": 15.39,
+    "end": 19.37,
+    "text": "If something doesn't work, the system rejects it and tries again."
+   },
+   {
+    "start": 19.79,
+    "end": 25.39,
+    "text": "It gets two attempts. If it still can't fix the problem, it leaves it for a human to handle."
+   },
+   {
+    "start": 25.81,
+    "end": 30.18,
+    "text": "I'd rather it admit that something needs attention than pretend it's fixed."
+   }
+  ]
+ },
+ "s6": {
+  "dur": 29.49,
+  "lines": [
+   {
+    "start": 0.0,
+    "end": 4.89,
+    "text": "Now, I also wanted to see what would happen if the system suddenly stopped working."
+   },
+   {
+    "start": 5.31,
+    "end": 7.96,
+    "text": "So I actually killed it in the middle of a fix."
+   },
+   {
+    "start": 8.38,
+    "end": 12.49,
+    "text": "After restarting it, Nightlight didn't start the whole process again."
+   },
+   {
+    "start": 12.91,
+    "end": 17.31,
+    "text": "It picked up from step 19, exactly where it had saved its progress."
+   },
+   {
+    "start": 17.73,
+    "end": 25.97,
+    "text": "And at 8:10 PM, I had a completely new machine take over the same job and continue where the previous one stopped."
+   },
+   {
+    "start": 26.39,
+    "end": 28.82,
+    "text": "That's the part I really wanted to get right."
+   }
+  ]
+ },
+ "s7": {
+  "dur": 18.8,
+  "lines": [
+   {
+    "start": 0.0,
+    "end": 1.27,
+    "text": "And here's the result."
+   },
+   {
+    "start": 1.69,
+    "end": 3.71,
+    "text": "The website went from a D to an A."
+   },
+   {
+    "start": 4.13,
+    "end": 6.18,
+    "text": "8 fixes, one pull request."
+   },
+   {
+    "start": 6.6,
+    "end": 11.5,
+    "text": "I also ran it against my own portfolio, and it found 2 real issues."
+   },
+   {
+    "start": 11.92,
+    "end": 18.13,
+    "text": "But I didn't want it making changes to everything without my approval, so it left those for me to review."
+   }
+  ]
+ },
+ "s8": {
+  "dur": 14.25,
+  "lines": [
+   {
+    "start": 0.0,
+    "end": 7.33,
+    "text": "So, after 6.5 hours of running unattended, all I had to do was wake up and review one PR."
+   },
+   {
+    "start": 7.75,
+    "end": 10.61,
+    "text": "That's pretty much the whole idea behind Nightlight."
+   },
+   {
+    "start": 11.03,
+    "end": 11.83,
+    "text": "Nightlight."
+   },
+   {
+    "start": 12.25,
+    "end": 13.58,
+    "text": "You sleep. It ships."
+   }
+  ]
+ }
+}

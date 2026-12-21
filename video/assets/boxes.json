@@ -1,0 +1,83 @@
+{
+ "before-index.html": [
+  {
+   "rule": "color-contrast",
+   "box": {
+    "x": 280,
+    "y": 175.71875,
+    "width": 720,
+    "height": 27.1875
+   }
+  },
+  {
+   "rule": "image-alt",
+   "box": {
+    "x": 280,
+    "y": 18,
+    "width": 42,
+    "height": 42
+   }
+  },
+  {
+   "rule": "image-alt",
+   "box": {
+    "x": 280,
+    "y": 354.46875,
+    "width": 280,
+    "height": 180
+   }
+  },
+  {
+   "rule": "broken-link",
+   "box": {
+    "x": 423.234375,
+    "y": 303.28125,
+    "width": 142.828125,
+    "height": 19
+   }
+  }
+ ],
+ "before-about.html": [
+  {
+   "rule": "html-has-lang",
+   "box": {
+    "x": 0,
+    "y": 0,
+    "width": 1280,
+    "height": 800.203125
+   }
+  },
+  {
+   "rule": "image-alt",
+   "box": {
+    "x": 280,
+    "y": 175.71875,
+    "width": 260,
+    "height": 170
+   }
+  }
+ ],
+ "before-contact.html": [
+  {
+   "rule": "document-title",
+   "box": {
+    "x": 0,
+    "y": 0,
+    "width": 1280,
+    "height": 652.859375
+   }
+  },
+  {
+   "rule": "label",
+   "box": {
+    "x": 280,
+    "y": 277.09375,
+    "width": 582.15625,
+    "height": 45.1875
+   }
+  }
+ ],
+ "after-index.html": [],
+ "after-about.html": [],
+ "after-contact.html": []
+}
