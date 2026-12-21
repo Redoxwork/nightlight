@@ -138,6 +138,8 @@ jobs:
           fi
           git commit -m "Tirion build: $(basename "$PROMPT_FILE" .md)"
           git format-patch -1 --stdout > "$RUNNER_TEMP/tirion-work.patch"
+          # Other workflows (Night Shift) may have pushed meanwhile.
+          git pull --rebase -q origin main
           git push
           # Pushes made with the Actions token do not trigger other
           # workflows, so start the SonarQube scan explicitly.
