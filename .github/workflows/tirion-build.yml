@@ -45,7 +45,7 @@ jobs:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       GOOGLE_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      TIRION_HOME: ${{ github.workspace }}/../.tirion-home
+      TIRION_HOME: ${{ runner.temp }}/tirion-home
       TIRION_BUILD_PROVIDER_PROFILE: ${{ inputs.provider }}
       TIRION_BUILD_BASE_MODEL: ${{ inputs.model }}
     steps:
@@ -60,6 +60,12 @@ jobs:
           curl -fsSL https://raw.githubusercontent.com/tirioncode/tirion/main/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
+      - name: Store provider keys for Tirion
+        run: |
+          [ -n "$GEMINI_API_KEY" ] && printenv GEMINI_API_KEY | tirion auth set google
+          [ -n "$OPENROUTER_API_KEY" ] && printenv OPENROUTER_API_KEY | tirion auth set openrouter
+          tirion auth status 2>&1 | grep -E "^(provider|google|openrouter) "
+
       - name: Show Tirion help
         if: inputs.mode == 'help'
         run: |
@@ -73,25 +79,15 @@ jobs:
             tirion help "$t" 2>&1 | head -200 || true
           done
 
-      - name: Check providers and model
+      - name: Check the model with a tiny prompt
         if: inputs.mode == 'test'
         run: |
-          for c in "auth set --help" "providers list" "providers show ${TIRION_BUILD_PROVIDER_PROFILE}" "auth status"; do
-            echo "===== tirion $c ====="
-            # shellcheck disable=SC2086
-            tirion $c 2>&1 | head -120 || true
+          for m in "$TIRION_BUILD_BASE_MODEL" gemini-3.5-flash gemini-2.5-flash gemini-3.1-flash-lite; do
+            echo "===== model: $m ====="
+            TIRION_BUILD_BASE_MODEL="$m" tirion --mode build --access workspace \
+              --prompt-permission-mode fail-on-ask --timeout 120 \
+              --prompt "Reply with the single word OK. Do not use any tools." 2>&1 | tail -15 || true
           done
-          echo "===== schema: authentication ====="
-          tirion config schema 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin); print(json.dumps(d, indent=1)[:200])" || true
-          tirion config schema 2>/dev/null | grep -n -i -B2 -A12 '"authentication"' | head -120 || true
-          echo "===== try: auth set from stdin ====="
-          key_var="GEMINI_API_KEY"
-          [ "$TIRION_BUILD_PROVIDER_PROFILE" = "openrouter" ] && key_var="OPENROUTER_API_KEY"
-          printenv "$key_var" | tirion auth set "$TIRION_BUILD_PROVIDER_PROFILE" 2>&1 | head -20 || true
-          tirion auth status 2>&1 | head -20 || true
-          echo "===== tiny prompt ====="
-          tirion --mode ask --access workspace --prompt-permission-mode fail-on-ask \
-            --timeout 120 --prompt "Reply with the single word OK." 2>&1 || true
 
       - name: Run Tirion on the prompt
         if: inputs.mode == 'build'
