@@ -63,6 +63,12 @@ export function cleanErrorText(value, max = 200) {
   return firstLine.length > max ? firstLine.slice(0, max) : firstLine;
 }
 
+export function cleanErrorMessage(value, max = 500) {
+  const withoutAnsi = String(value ?? "").replace(ANSI_ESCAPE_PATTERN, "");
+  const singleLine = withoutAnsi.replace(/\s+/g, " ").trim();
+  return singleLine.length > max ? singleLine.slice(0, max) : singleLine;
+}
+
 const HTML_ENTITIES = {
   "&": "&amp;",
   "<": "&lt;",

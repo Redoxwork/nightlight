@@ -140,9 +140,11 @@ export async function runNightlightLoop({
       ? {
           ...config,
           runId: cycleId,
+          nightRunId: baseRunId ?? cycleId,
           runDir: loopDir,
           logFilePath: loopLogPath(loopDir),
           cycleNumber,
+          cycleStartedAt: state.cycleInProgress?.startedAt ?? now().toISOString(),
           ...(resumingThisCycle ? { resumingCycle: true } : {})
         }
       : { ...config };

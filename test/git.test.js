@@ -100,6 +100,99 @@ test("git and gh executables resolve to absolute paths and honor env overrides",
   }
 });
 
+test("openPullRequest updates an existing pull request body instead of creating a new one", () => {
+  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-git-pr-update-"));
+  try {
+    const capturePath = join(rootDir, "edit-args.txt");
+    const fake = join(rootDir, "gh");
+    writeFileSync(
+      fake,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "gh version test"
+  exit 0
+fi
+if [ "$1" = "pr" ] && [ "$2" = "list" ]; then
+  echo '[{"number":7,"url":"https://example.com/pr/7"}]'
+  exit 0
+fi
+if [ "$1" = "pr" ] && [ "$2" = "edit" ]; then
+  printf '%s\\n' "$@" > "$GH_CAPTURE"
+  exit 0
+fi
+exit 1
+`,
+      { mode: 0o755 }
+    );
+    const opened = openPullRequest({
+      dir: rootDir,
+      branch: "nightlight/demo",
+      title: "title",
+      body: "updated body",
+      env: { GH_BIN: fake, GH_CAPTURE: capturePath }
+    });
+    assert.deepEqual(opened, { ok: true, reason: null, url: "https://example.com/pr/7" });
+    const captured = readFileSync(capturePath, "utf8");
+    assert.match(captured, /^7$/m);
+    assert.match(captured, /updated body/);
+  } finally {
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});
+
+test("openPullRequest retries once and caps the full ANSI-stripped gh error at 500 chars", () => {
+  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-git-pr-retry-"));
+  try {
+    const countPath = join(rootDir, "count.txt");
+    const fake = join(rootDir, "gh");
+    writeFileSync(
+      fake,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "gh version test"
+  exit 0
+fi
+if [ "$1" = "pr" ] && [ "$2" = "list" ]; then
+  exit 1
+fi
+if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+  exit 1
+fi
+if [ "$1" = "pr" ] && [ "$2" = "create" ]; then
+  count=$(cat "$GH_COUNT" 2>/dev/null || echo 0)
+  count=$((count + 1))
+  echo "$count" > "$GH_COUNT"
+  printf '\\033[31mGraphQL: Something went wrong\\033[0m\\nsecond-line-marker\\n' >&2
+  i=0
+  while [ $i -lt 600 ]; do
+    printf 'x' >&2
+    i=$((i + 1))
+  done
+  exit 1
+fi
+exit 1
+`,
+      { mode: 0o755 }
+    );
+    const opened = openPullRequest({
+      dir: rootDir,
+      branch: "nightlight/demo",
+      title: "title",
+      body: "body",
+      env: { GH_BIN: fake, GH_COUNT: countPath },
+      retryDelayMs: 0,
+      sleep: () => {}
+    });
+    assert.equal(opened.ok, false);
+    assert.equal(readFileSync(countPath, "utf8").trim(), "2");
+    assert.match(opened.reason, /^GraphQL: Something went wrong second-line-marker/);
+    assert.equal(opened.reason.includes("\u001b"), false);
+    assert.equal(opened.reason.length, 500);
+  } finally {
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});
+
 test("exportSubdirFromRef strips trailing slashes from the subdir prefix", () => {
   const rootDir = mkdtempSync(join(tmpdir(), "nightlight-git-export-"));
   try {

@@ -1,0 +1,116 @@
+tirion: session sess_2f6b13f65b185198
+tool: read_slice, /home/runner/work/nightlight/nightlight/src/reporter.js
+tool: read_slice, /home/runner/work/nightlight/nightlight/src/loop.js
+tool: read_slice, /home/runner/work/nightlight/nightlight/src/cli.js
+tool: read_slice, /home/runner/work/nightlight/nightlight/package.json
+tool: read_slice, /home/runner/work/nightlight/nightlight/src/runner.js
+tool: shell, ls src test
+tool: read_slice, /home/runner/work/nightlight/nightlight/src/store.js
+tool: read_slice, /home/runner/work/nightlight/nightlight/src/grading.js
+tool: grep, writeReports|prUrl|prError|pull request|pull_request|gh pr|createPr|buildReportData|reportWritten
+tool: read_slice, /home/runner/work/nightlight/nightlight/src/units.js
+tool: read_slice, /home/runner/work/nightlight/nightlight/src/crew-state.js
+tool: read_slice, /home/runner/work/nightlight/nightlight/test/loop.test.js
+tool: read_slice, /home/runner/work/nightlight/nightlight/src/git.js
+tool: read_slice, /home/runner/work/nightlight/nightlight/test/reporter.test.js
+tool: read_slice, /home/runner/work/nightlight/nightlight/src/fixer.js
+tool: grep, prUrl|prError|openPullRequest|MORNING_REPORT|buildPullRequest|writeReports|Run `|Run
+tool: read_slice, /home/runner/work/nightlight/nightlight/test/runner-features.test.js
+tool: read_slice, /home/runner/work/nightlight/nightlight/test/runner.test.js
+tool: read_slice, /home/runner/work/nightlight/nightlight/src/util.js
+tool: read_slice, /home/runner/work/nightlight/nightlight/test/git.test.js
+tool: read_slice, /home/runner/work/nightlight/nightlight/test/hardening.test.js
+tool: read_slice, /home/runner/work/nightlight/nightlight/src/findings.js
+tool: read_slice, /home/runner/work/nightlight/nightlight/src/regression-watch.js
+tool: read_slice, /home/runner/work/nightlight/nightlight/src/config.js
+tool: grep, reportSummary|New summary|Nightlight ·|·|MORNING_REPORT|night\.json|already fixed|pull request not opened|prError|GraphQL
+tool: grep, ·|buildReportData|MORNING_REPORT|reportSummary|openPullRequest|buildPullRequest
+tool: read_slice, /home/runner/work/nightlight/nightlight/src/crew.js
+tool: read_slice, /home/runner/work/nightlight/nightlight/src/run-log.js
+tool: grep, cleanErrorText|summary
+tool: grep, rememberRun|memory|reportSummary|MORNING_REPORT
+tool: read_slice, /home/runner/work/nightlight/nightlight/src/memory.js
+tool: read_slice, /home/runner/work/nightlight/nightlight/src/safe-path.js
+tool: read_slice, /home/runner/work/nightlight/nightlight/test/hardening-cli.test.js
+tool: read_slice, /home/runner/work/nightlight/nightlight/eslint.config.js
+tool: shell, cat .github/workflows/* 2>/dev/null | head -100; ls .github/workflows
+tool: read_slice, /home/runner/work/nightlight/nightlight/test/branch-audit.test.js
+tool: apply_patch, src/util.js
+tool: apply_patch, src/git.js
+tool: apply_patch, src/reporter.js
+tool: apply_patch, src/reporter.js
+tool: apply_patch, src/reporter.js
+tool: apply_patch, src/reporter.js, failed: search text was not found
+tool: shell, sed -n '500,555p' src/reporter.js
+tool: apply_patch, src/reporter.js
+tool: shell, sed -n '610,710p' src/reporter.js
+tool: apply_patch, src/reporter.js
+tool: shell, sed -n '720,860p' src/reporter.js
+tool: apply_patch, src/reporter.js
+tool: apply_patch, src/loop.js
+tool: apply_patch, src/runner.js
+tool: apply_patch, src/units.js
+tool: apply_patch, src/fixer.js
+tool: shell, npm run lint && npx node --test test/reporter.test.js test/loop.test.js test/git.test.js test/fixer.test.js
+tool: shell, npm run lint && npx node --test test/reporter.test.js test/loop.test.js test/git.test.js test/fixer.test.js, failed: exit 1
+tool: apply_patch, test/loop.test.js
+tool: shell, tail -20 test/loop.test.js
+tool: apply_patch, test/loop.test.js
+tool: apply_patch, test/loop.test.js, failed: search text matched more than once
+tool: apply_patch, test/loop.test.js
+tool: shell, node --test test/loop.test.js
+tool: shell, node --test test/loop.test.js, failed: exit 1
+tool: apply_patch, test/loop.test.js
+tool: shell, node --test test/loop.test.js
+tool: shell, node --test test/loop.test.js, failed: exit 1
+tool: read_slice, /home/runner/work/nightlight/nightlight/test/grading.test.js
+tool: apply_patch, test/loop.test.js
+tool: shell, node --test test/loop.test.js
+tool: shell, npm run lint && npm test
+tool: apply_patch, src/git.js
+tool: apply_patch, test/git.test.js
+tool: shell, sed -n '140,182p' test/git.test.js
+tool: shell, node --test test/git.test.js
+tool: read_slice, /home/runner/work/nightlight/nightlight/src/triage.js
+tool: apply_patch, test/runner-features.test.js
+tool: shell, node --test test/runner-features.test.js
+tool: shell, node -e 'const b=new Int32Array(new SharedArrayBuffer(4)); const t=Date.now(); Atomics.wait(b,0,0,30); console.log(Date.now()-t)'
+tool: shell, npm run lint && npm run coverage
+tool: shell, git diff --stat && git status --short
+Implemented the whole-night report and pull request changes.
+
+### What changed
+
+- **Run-level night summary (`runs/<run-id>/night.json`)**
+  - Added atomic load/save/merge logic in `src/reporter.js`.
+  - Each cycle merges:
+    - first and latest site grades
+    - kept, rejected, blocked, deferred, skipped, and already-fixed findings with cycle number and timestamp
+    - regressions and failed audits
+    - fingerprint-deduplicated needs-human items
+    - cycle timeline data, completed cycle count, total duration, model calls, Tirion calls, and estimated cost
+  - `MORNING_REPORT.md` and `.html` are rebuilt from that summary after every cycle.
+  - Report headers now show the base run id, night start/end times, and cycle count.
+  - Added a grouped Timeline section, including quiet-cycle ranges like `cycles 2-14: re-checked, nothing new`.
+  - Removed `·` from reports, replacing it with ` | `.
+
+- **Pull requests**
+  - `openPullRequest` now finds an existing PR for the branch and updates its body via `gh pr edit`, otherwise creates it.
+  - Retries once after 10 seconds by default.
+  - Preserves full ANSI-stripped gh errors capped at 500 chars for PR failure messages only.
+  - PR failures never fail the run and are reported as `pull request not opened: <reason>`.
+  - PR bodies merge kept fixes across the whole night for that branch, including page, rule, and one-line summary.
+  - Added support for longer PR error log entries via `RunLog.append(..., maxChars: 500)`.
+
+- **Tests added**
+  - Two-cycle loop test verifying cycle 1 fixes and `D -> A` survive a quiet cycle 2.
+  - Resume test verifying restarting with the same run id keeps earlier cycles in the report.
+  - PR update-body, retry/cap, failure-reporting, and whole-night PR body tests.
+
+### Verification
+
+- `npm run lint` passed.
+- `npm run coverage` passed: **123 tests passed**.
+- No git commits created.
+tirion: Waiting for the memory pass to end; ctrl+c stops waiting and closes the session
+tirion: completed in 6m 18s, 73 tool calls, 1 failed, 30 files, deepseek/deepseek-v4.1-flash-1214, 5,833,826 input and 84,242 output tokens, $0.15, session sess_2f6b13f65b185198

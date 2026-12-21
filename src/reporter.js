@@ -1,6 +1,8 @@
 import { join } from "node:path";
+import { fingerprintFinding } from "./findings.js";
 import { gradeSite } from "./grading.js";
-import { writeTextAtomic } from "./store.js";
+import { existsWithin, readTextFileWithin } from "./safe-path.js";
+import { writeJsonAtomic, writeTextAtomic } from "./store.js";
 import { cleanErrorText, escapeHtml } from "./util.js";
 
 export function formatDuration(ms) {
@@ -47,13 +49,15 @@ export function buildReportData(state, { now = new Date() } = {}) {
       mode: site.mode ?? "fix",
       subdir: site.subdir ?? null,
       error: site.error ? cleanErrorText(site.error) : null,
+      branch: site.branch ?? null,
+      pushed: Boolean(site.pushed),
       pages: Object.keys(site.pages ?? {}).length,
       grades: gradeSite(site.pages ?? {}),
       failedAudits: pageAudits.filter((page) => page.failed),
       findings,
       pushError: site.pushError ? cleanErrorText(site.pushError) : null,
       prUrl: site.prUrl ?? null,
-      prError: site.prError ? cleanErrorText(site.prError) : null
+      prError: site.prError ? cleanErrorText(site.prError, 500) : null
     };
   });
   const allFindings = sites.flatMap((site) => site.findings);
@@ -65,12 +69,14 @@ export function buildReportData(state, { now = new Date() } = {}) {
     startedAt,
     finishedAt,
     durationMs,
+    cyclesCompleted: 1,
     modelSpec: state.modelSpec ?? "echo",
     summary: state.reportSummary ?? "",
     stats: {
       durationMs,
       steps: state.stepCount ?? 0,
       modelCalls: state.modelCalls ?? 0,
+      tirionCalls: state.tirionCalls ?? 0,
       estimatedCostUsd: state.estimatedCostUsd ?? 0
     },
     sites,
@@ -82,6 +88,383 @@ export function buildReportData(state, { now = new Date() } = {}) {
     skipped: byStatus("skipped"),
     deferred: byStatus("deferred"),
     needsHuman: byStatus("needs-human")
+  };
+}
+
+const NIGHT_SUMMARY_FILE = "night.json";
+
+function arrayOrEmpty(value) {
+  return Array.isArray(value) ? value : [];
+}
+
+function normalizeNightSummary(raw) {
+  return {
+    ...raw,
+    cycles: arrayOrEmpty(raw.cycles),
+    kept: arrayOrEmpty(raw.kept),
+    rejected: arrayOrEmpty(raw.rejected),
+    blocked: arrayOrEmpty(raw.blocked),
+    deferred: arrayOrEmpty(raw.deferred),
+    alreadyFixed: arrayOrEmpty(raw.alreadyFixed),
+    skipped: arrayOrEmpty(raw.skipped),
+    regressions: arrayOrEmpty(raw.regressions),
+    failedAudits: arrayOrEmpty(raw.failedAudits),
+    needsHuman: arrayOrEmpty(raw.needsHuman),
+    sites: raw.sites && typeof raw.sites === "object" && !Array.isArray(raw.sites) ? raw.sites : {},
+    stats: {
+      durationMs: 0,
+      steps: 0,
+      modelCalls: 0,
+      tirionCalls: 0,
+      estimatedCostUsd: 0,
+      ...(raw.stats && typeof raw.stats === "object" ? raw.stats : {})
+    }
+  };
+}
+
+export function nightSummaryPath(runDir) {
+  return join(runDir, NIGHT_SUMMARY_FILE);
+}
+
+export function loadNightSummary(runDir) {
+  if (!runDir) return null;
+  const filePath = nightSummaryPath(runDir);
+  try {
+    if (!existsWithin(runDir, filePath, "night summary path")) return null;
+    const parsed = JSON.parse(readTextFileWithin(runDir, filePath, "night summary path"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    return normalizeNightSummary(parsed);
+  } catch {
+    return null;
+  }
+}
+
+export function saveNightSummary(runDir, night) {
+  const filePath = nightSummaryPath(runDir);
+  writeJsonAtomic(filePath, night, { baseDir: runDir });
+  return filePath;
+}
+
+function nightFingerprint(site, finding) {
+  const slug = site.slug ?? site.siteSlug ?? site.name ?? "";
+  return `${slug}|${finding.pageUrl ?? ""}|${fingerprintFinding(finding)}`;
+}
+
+function isAlreadyFixedFinding(finding) {
+  if (finding.alreadyFixed === true) return true;
+  if (finding.status === "already-fixed") return true;
+  return /already fixed/i.test(finding.reason ?? "") || /already fixed/i.test(finding.triageReason ?? "");
+}
+
+function emptyNightSummary(runId) {
+  return {
+    version: 1,
+    runId,
+    status: "running",
+    dryRun: false,
+    modelSpec: "echo",
+    startedAt: null,
+    finishedAt: null,
+    cyclesCompleted: 0,
+    summary: "",
+    stats: {
+      durationMs: 0,
+      steps: 0,
+      modelCalls: 0,
+      tirionCalls: 0,
+      estimatedCostUsd: 0
+    },
+    cycles: [],
+    sites: {},
+    kept: [],
+    rejected: [],
+    blocked: [],
+    deferred: [],
+    alreadyFixed: [],
+    skipped: [],
+    regressions: [],
+    failedAudits: [],
+    needsHuman: []
+  };
+}
+
+function earlierIso(current, candidate) {
+  if (!candidate || !Number.isFinite(Date.parse(candidate))) return current;
+  if (!current || !Number.isFinite(Date.parse(current))) return candidate;
+  return Date.parse(candidate) < Date.parse(current) ? candidate : current;
+}
+
+function laterIso(current, candidate) {
+  if (!candidate || !Number.isFinite(Date.parse(candidate))) return current;
+  if (!current || !Number.isFinite(Date.parse(current))) return candidate;
+  return Date.parse(candidate) > Date.parse(current) ? candidate : current;
+}
+
+function changeSummaryText(counts) {
+  const parts = [];
+  if (counts.kept > 0) parts.push(`${counts.kept} kept`);
+  if (counts.rejected > 0) parts.push(`${counts.rejected} rejected`);
+  if (counts.blocked > 0) parts.push(`${counts.blocked} blocked`);
+  if (counts.deferred > 0) parts.push(`${counts.deferred} deferred`);
+  if (counts.skipped > 0) parts.push(`${counts.skipped} skipped`);
+  if (counts.regressions > 0) parts.push(`${counts.regressions} regression(s)`);
+  if (counts.failedAudits > 0) parts.push(`${counts.failedAudits} failed audit(s)`);
+  if (counts.needsHuman > 0) parts.push(`${counts.needsHuman} needs human`);
+  return parts.join(", ");
+}
+
+export function mergeCycleIntoNightSummary(existing, state, options = {}) {
+  const now = options.now ?? new Date();
+  const cycleNumber = Number.isInteger(options.cycleNumber) && options.cycleNumber > 0 ? options.cycleNumber : 1;
+  const cycleData = buildReportData(state, { now });
+  const cycleId = options.cycleId ?? state.runId ?? cycleData.runId;
+  const runId = options.runId ?? existing?.runId ?? cycleId;
+  const cycleStartedAt = options.cycleStartedAt ?? cycleData.startedAt ?? cycleData.finishedAt;
+  const cycleFinishedAt = cycleData.finishedAt;
+  const night = existing ? normalizeNightSummary(existing) : emptyNightSummary(runId);
+  night.runId = runId;
+  night.status = cycleData.status ?? night.status;
+  night.dryRun = cycleData.dryRun;
+  night.modelSpec = cycleData.modelSpec ?? night.modelSpec;
+  night.startedAt = earlierIso(night.startedAt, cycleStartedAt);
+  night.finishedAt = laterIso(night.finishedAt, cycleFinishedAt);
+
+  if (night.cycles.some((cycle) => cycle.cycleNumber === cycleNumber)) {
+    night.cycles = night.cycles.filter((cycle) => cycle.cycleNumber !== cycleNumber);
+    for (const key of [
+      "kept",
+      "rejected",
+      "blocked",
+      "deferred",
+      "alreadyFixed",
+      "skipped",
+      "regressions",
+      "failedAudits",
+      "needsHuman"
+    ]) {
+      night[key] = night[key].filter((entry) => entry.cycleNumber !== cycleNumber);
+    }
+  }
+
+  const counts = {
+    kept: 0,
+    rejected: 0,
+    blocked: 0,
+    deferred: 0,
+    alreadyFixed: 0,
+    skipped: 0,
+    regressions: 0,
+    failedAudits: 0,
+    needsHuman: 0
+  };
+  const time = cycleFinishedAt;
+  const addFinding = (bucket, site, finding) => {
+    const entry = {
+      ...finding,
+      site: finding.site ?? site.name,
+      siteSlug: site.slug ?? finding.siteSlug ?? null,
+      branch: site.branch ?? finding.branch ?? null,
+      cycleNumber,
+      time,
+      fingerprint: nightFingerprint(site, finding)
+    };
+    if (bucket === "kept") entry.summary = finding.triageReason ?? finding.help ?? finding.reason ?? "";
+    night[bucket].push(entry);
+    counts[bucket] += 1;
+  };
+
+  for (const cycleSite of cycleData.sites) {
+    const slug = cycleSite.slug ?? cycleSite.name;
+    const before = cycleSite.grades?.before;
+    const after = cycleSite.grades?.after;
+    const nightSite = night.sites[slug] ?? {
+      name: cycleSite.name,
+      slug,
+      url: cycleSite.url,
+      mode: cycleSite.mode,
+      subdir: cycleSite.subdir ?? null,
+      pages: 0,
+      firstGrade: null,
+      latestGrade: null,
+      error: null,
+      pushError: null,
+      prUrl: null,
+      prError: null,
+      pushed: false
+    };
+    nightSite.name = cycleSite.name ?? nightSite.name;
+    nightSite.url = cycleSite.url ?? nightSite.url;
+    nightSite.mode = cycleSite.mode ?? nightSite.mode;
+    nightSite.subdir = cycleSite.subdir ?? nightSite.subdir ?? null;
+    nightSite.pages = cycleSite.pages ?? nightSite.pages;
+    if (!nightSite.firstGrade && Number.isFinite(before)) {
+      nightSite.firstGrade = { score: before, grade: cycleSite.grades.beforeGrade };
+    }
+    if (Number.isFinite(after)) {
+      nightSite.latestGrade = { score: after, grade: cycleSite.grades.afterGrade };
+    } else if (!nightSite.latestGrade && Number.isFinite(before)) {
+      nightSite.latestGrade = { score: before, grade: cycleSite.grades.beforeGrade };
+    }
+    nightSite.error = cycleSite.error ?? null;
+    if (cycleSite.pushed) {
+      nightSite.pushed = true;
+      nightSite.pushError = null;
+    } else if (cycleSite.pushError) {
+      nightSite.pushError = cycleSite.pushError;
+    }
+    if (cycleSite.prUrl) {
+      nightSite.prUrl = cycleSite.prUrl;
+      if (!cycleSite.prError) nightSite.prError = null;
+    }
+    if (cycleSite.prError) nightSite.prError = cycleSite.prError;
+    night.sites[slug] = nightSite;
+
+    for (const finding of cycleSite.findings ?? []) {
+      if (finding.status === "fixed") {
+        addFinding(isAlreadyFixedFinding(finding) ? "alreadyFixed" : "kept", cycleSite, finding);
+      } else if (finding.status === "rejected") {
+        addFinding("rejected", cycleSite, finding);
+      } else if (finding.status === "blocked") {
+        addFinding("blocked", cycleSite, finding);
+      } else if (finding.status === "deferred") {
+        addFinding("deferred", cycleSite, finding);
+      } else if (finding.status === "skipped") {
+        addFinding("skipped", cycleSite, finding);
+      } else if (finding.status === "needs-human") {
+        const fingerprint = nightFingerprint(cycleSite, finding);
+        if (!night.needsHuman.some((entry) => entry.fingerprint === fingerprint)) {
+          addFinding("needsHuman", cycleSite, finding);
+        }
+      }
+    }
+    for (const regression of cycleSite.findings ?? []) {
+      if (regression.regression !== true) continue;
+      const entry = {
+        ...regression,
+        site: regression.site ?? cycleSite.name,
+        siteSlug: cycleSite.slug ?? regression.siteSlug ?? null,
+        cycleNumber,
+        time,
+        fingerprint: nightFingerprint(cycleSite, regression)
+      };
+      night.regressions.push(entry);
+      counts.regressions += 1;
+    }
+  }
+
+  for (const audit of cycleData.failedAudits ?? []) {
+    night.failedAudits.push({
+      ...audit,
+      cycleNumber,
+      time
+    });
+    counts.failedAudits += 1;
+  }
+
+  night.stats.steps += cycleData.stats.steps ?? 0;
+  night.stats.modelCalls += cycleData.stats.modelCalls ?? 0;
+  night.stats.tirionCalls += cycleData.stats.tirionCalls ?? 0;
+  night.stats.estimatedCostUsd += cycleData.stats.estimatedCostUsd ?? 0;
+  const nightStart = Date.parse(night.startedAt);
+  const nightEnd = Date.parse(night.finishedAt);
+  night.stats.durationMs =
+    Number.isFinite(nightStart) && Number.isFinite(nightEnd) ? Math.max(0, nightEnd - nightStart) : 0;
+
+  const audited =
+    cycleData.sites.length === 0
+      ? "no sites"
+      : cycleData.sites
+          .map((site) => `${site.name} (${site.pages} page${site.pages === 1 ? "" : "s"})`)
+          .join(", ");
+  const changes = changeSummaryText(counts);
+  const quiet = changes.length === 0;
+  night.cycles.push({
+    cycleNumber,
+    cycleId,
+    startedAt: cycleStartedAt,
+    finishedAt: cycleFinishedAt,
+    time,
+    durationMs: Math.max(0, Date.parse(cycleFinishedAt) - Date.parse(cycleStartedAt)),
+    quiet,
+    audited,
+    changes: quiet ? "re-checked, nothing new" : changes,
+    counts,
+    sites: cycleData.sites.map((site) => ({
+      name: site.name,
+      slug: site.slug,
+      pages: site.pages,
+      before: site.grades.before,
+      after: site.grades.after,
+      beforeGrade: site.grades.beforeGrade,
+      afterGrade: site.grades.afterGrade
+    })),
+    stats: {
+      steps: cycleData.stats.steps,
+      modelCalls: cycleData.stats.modelCalls,
+      tirionCalls: cycleData.stats.tirionCalls,
+      estimatedCostUsd: cycleData.stats.estimatedCostUsd
+    }
+  });
+  night.cycles.sort((a, b) => a.cycleNumber - b.cycleNumber);
+  night.cyclesCompleted = night.cycles.length;
+  if (night.cycles.length === 1 && cycleData.summary) night.summary = cycleData.summary;
+  return night;
+}
+
+export function nightSummaryToReportData(night) {
+  const sites = Object.values(night.sites ?? {}).map((site) => {
+    const first = site.firstGrade ?? null;
+    const latest = site.latestGrade ?? null;
+    return {
+      name: site.name,
+      slug: site.slug,
+      url: site.url,
+      mode: site.mode ?? "fix",
+      subdir: site.subdir ?? null,
+      error: site.error ?? null,
+      pages: site.pages ?? 0,
+      grades: {
+        before: first?.score ?? null,
+        after: latest?.score ?? null,
+        beforeGrade: first?.grade ?? "N/A",
+        afterGrade: latest?.grade ?? "N/A"
+      },
+      failedAudits: [],
+      findings: [],
+      pushError: site.pushError ?? null,
+      prUrl: site.prUrl ?? null,
+      prError: site.prError ?? null
+    };
+  });
+  const stats = {
+    durationMs: night.stats?.durationMs ?? 0,
+    steps: night.stats?.steps ?? 0,
+    modelCalls: night.stats?.modelCalls ?? 0,
+    tirionCalls: night.stats?.tirionCalls ?? 0,
+    estimatedCostUsd: night.stats?.estimatedCostUsd ?? 0
+  };
+  return {
+    runId: night.runId,
+    status: night.status ?? "complete",
+    dryRun: Boolean(night.dryRun),
+    startedAt: night.startedAt,
+    finishedAt: night.finishedAt,
+    durationMs: stats.durationMs,
+    cyclesCompleted: night.cyclesCompleted ?? night.cycles?.length ?? 1,
+    modelSpec: night.modelSpec ?? "echo",
+    summary: night.summary ?? "",
+    stats,
+    timeline: night.cycles ?? [],
+    sites,
+    failedAudits: night.failedAudits ?? [],
+    regressions: night.regressions ?? [],
+    kept: night.kept ?? [],
+    rejected: night.rejected ?? [],
+    blocked: night.blocked ?? [],
+    skipped: night.skipped ?? [],
+    deferred: night.deferred ?? [],
+    alreadyFixed: night.alreadyFixed ?? [],
+    needsHuman: night.needsHuman ?? []
   };
 }
 
@@ -129,7 +512,10 @@ function siteNotes(site) {
   const notes = [];
   if (site.error) notes.push(`Scan error: ${cleanErrorText(site.error)}`);
   if (site.pushError) notes.push(`Push warning: ${cleanErrorText(site.pushError)}`);
-  if (site.prError) notes.push(`PR warning: ${cleanErrorText(site.prError)}`);
+  if (site.prError) {
+    const prError = cleanErrorText(site.prError, 500);
+    notes.push(prError.startsWith("pull request not opened") ? prError : `pull request not opened: ${prError}`);
+  }
   if (site.prUrl) notes.push(`PR: ${site.prUrl}`);
   return notes.join("; ");
 }
@@ -142,14 +528,48 @@ function markdownTable(headers, rows) {
   return `${[headerLine, separator, ...body].join("\n")}\n`;
 }
 
+function timelineLines(cycles = []) {
+  const lines = [];
+  let quietStart = null;
+  let quietEnd = null;
+  const flushQuiet = () => {
+    if (quietStart === null) return;
+    lines.push(
+      quietStart === quietEnd
+        ? `cycle ${quietStart}: re-checked, nothing new`
+        : `cycles ${quietStart}-${quietEnd}: re-checked, nothing new`
+    );
+    quietStart = null;
+    quietEnd = null;
+  };
+  for (const cycle of cycles) {
+    if (cycle.quiet) {
+      if (quietStart === null) quietStart = cycle.cycleNumber;
+      quietEnd = cycle.cycleNumber;
+      continue;
+    }
+    flushQuiet();
+    const time = cycle.finishedAt ?? cycle.startedAt ?? cycle.time ?? "";
+    lines.push(`${time} | audited ${cycle.audited || "no sites"} | ${cycle.changes || "nothing new"}`);
+  }
+  flushQuiet();
+  return lines;
+}
+
 export function renderMarkdown(data) {
   const lines = [];
+  const cyclesCompleted = data.cyclesCompleted ?? 1;
   lines.push("# Nightlight Morning Report", "");
   lines.push(
-    `Run \`${data.runId}\` · Status: **${data.status}** · Mode: **${data.dryRun ? "dry-run" : "live"}**`,
-    ""
+    `Run \`${data.runId}\` | Status: **${data.status}** | Mode: **${data.dryRun ? "dry-run" : "live"}** | Cycles: ${cyclesCompleted}`
   );
+  lines.push(`Started: ${data.startedAt} | Ended: ${data.finishedAt}`, "");
   if (data.summary) lines.push(data.summary, "");
+  if (Array.isArray(data.timeline) && data.timeline.length > 0) {
+    lines.push("## Timeline", "");
+    for (const line of timelineLines(data.timeline)) lines.push(`- ${line}`);
+    lines.push("");
+  }
   lines.push("## Site grades", "");
   lines.push(
     markdownTable(
@@ -193,7 +613,7 @@ export function renderMarkdown(data) {
         finding.site,
         finding.pageUrl,
         finding.rule,
-        finding.triageReason ?? finding.help ?? ""
+        finding.triageReason ?? finding.summary ?? finding.help ?? ""
       ])
     )
   );
@@ -250,6 +670,21 @@ export function renderMarkdown(data) {
       )
     );
   }
+  const alreadyFixed = data.alreadyFixed ?? [];
+  if (alreadyFixed.length > 0) {
+    lines.push("## Already fixed", "");
+    lines.push(
+      markdownTable(
+        ["Site", "Page", "Rule", "Note"],
+        alreadyFixed.map((finding) => [
+          finding.site,
+          finding.pageUrl,
+          finding.rule,
+          finding.triageReason ?? finding.reason ?? "already fixed"
+        ])
+      )
+    );
+  }
   lines.push("## Needs human", "");
   lines.push(
     markdownTable(
@@ -263,12 +698,14 @@ export function renderMarkdown(data) {
     )
   );
   lines.push("## Run stats", "");
+  lines.push(`- Cycles: ${data.cyclesCompleted ?? 1}`);
   lines.push(`- Duration: ${formatDuration(data.stats.durationMs)} (${data.durationMs} ms)`);
   lines.push(`- Steps: ${data.stats.steps}`);
   lines.push(`- Model calls: ${data.stats.modelCalls} (${data.modelSpec})`);
+  lines.push(`- Tirion calls: ${data.stats.tirionCalls ?? 0}`);
   lines.push(`- Estimated cost: $${data.stats.estimatedCostUsd.toFixed(4)}`);
   lines.push("");
-  return lines.join("\n");
+  return lines.join("\n").replace(/·/g, " | ");
 }
 
 function htmlGrade(value) {
@@ -286,6 +723,7 @@ function htmlTable(headers, rows, emptyText) {
 }
 
 export function renderHtml(data) {
+  const cyclesCompleted = data.cyclesCompleted ?? 1;
   const siteRows = data.sites.map((site) => [
     escapeHtml(site.name),
     escapeHtml(site.pages),
@@ -299,7 +737,7 @@ export function renderHtml(data) {
       escapeHtml(finding.site),
       escapeHtml(finding.pageUrl),
       escapeHtml(finding.rule),
-      escapeHtml(cleanErrorText(finding[key] ?? finding.reason ?? finding.help ?? ""))
+      escapeHtml(cleanErrorText(finding[key] ?? finding.summary ?? finding.reason ?? finding.help ?? ""))
     ]);
   const failedRows = data.failedAudits.map((audit) => [
     escapeHtml(audit.site),
@@ -311,26 +749,39 @@ export function renderHtml(data) {
     ["Regressions", findingRows(data.regressions, "regressionDetail"), "No regressions detected."],
     ["Fixes kept", findingRows(data.kept, "triageReason"), "No fixes were kept."],
     ["Fixes rejected", findingRows(data.rejected, "reason"), "No fixes were rejected."],
-    ["Fixes blocked", findingRows(data.blocked, "reason"), "No fixes were blocked."],
-    ["Needs human", findingRows(data.needsHuman, "triageReason"), "Nothing needs human review."]
+    ["Fixes blocked", findingRows(data.blocked, "reason"), "No fixes were blocked."]
   ];
   if (data.skipped.length > 0) {
-    sections.splice(5, 0, ["Skipped (dry run)", findingRows(data.skipped, "reason"), "No fixes skipped."]);
+    sections.push(["Skipped (dry run)", findingRows(data.skipped, "reason"), "No fixes skipped."]);
   }
   const deferred = data.deferred ?? [];
   if (deferred.length > 0) {
-    sections.splice(5, 0, [
+    sections.push([
       "Deferred (Tirion budget reached)",
       findingRows(deferred, "reason"),
       "No fixes were deferred."
     ]);
   }
+  if ((data.alreadyFixed ?? []).length > 0) {
+    sections.push([
+      "Already fixed",
+      findingRows(data.alreadyFixed, "triageReason"),
+      "No fixes were already fixed."
+    ]);
+  }
+  sections.push(["Needs human", findingRows(data.needsHuman, "triageReason"), "Nothing needs human review."]);
   const sectionHtml = sections
     .map(
       ([title, rows, empty]) =>
         `<section><h2>${escapeHtml(title)}</h2>${htmlTable(["Site", "Page", "Rule", "Detail"], rows, empty)}</section>`
     )
     .join("\n");
+  const timelineHtml =
+    Array.isArray(data.timeline) && data.timeline.length > 0
+      ? `<section class="card"><h2>Timeline</h2><ul>${timelineLines(data.timeline)
+          .map((line) => `<li>${escapeHtml(line)}</li>`)
+          .join("")}</ul></section>`
+      : "";
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -366,23 +817,27 @@ footer { color:var(--muted); text-align:center; padding:28px 16px; font-size:.85
 <body>
 <header>
   <h1>Nightlight Morning Report</h1>
-  <div class="meta">Run ${escapeHtml(data.runId)} · Status ${escapeHtml(data.status)} · ${data.dryRun ? "Dry run" : "Live run"}</div>
+  <div class="meta">Run ${escapeHtml(data.runId)} | Status ${escapeHtml(data.status)} | ${data.dryRun ? "Dry run" : "Live run"} | Cycles: ${escapeHtml(cyclesCompleted)}</div>
+  <div class="meta">Started: ${escapeHtml(data.startedAt)} | Ended: ${escapeHtml(data.finishedAt)}</div>
 </header>
 <main>
   <div class="card summary">${escapeHtml(data.summary || fallbackSummary(data))}</div>
   <div class="stats">
+    <div class="stat"><div class="label">Cycles</div><div class="value">${escapeHtml(cyclesCompleted)}</div></div>
     <div class="stat"><div class="label">Duration</div><div class="value">${escapeHtml(formatDuration(data.stats.durationMs))}</div></div>
     <div class="stat"><div class="label">Steps</div><div class="value">${escapeHtml(data.stats.steps)}</div></div>
     <div class="stat"><div class="label">Model calls</div><div class="value">${escapeHtml(data.stats.modelCalls)}</div></div>
+    <div class="stat"><div class="label">Tirion calls</div><div class="value">${escapeHtml(data.stats.tirionCalls ?? 0)}</div></div>
     <div class="stat"><div class="label">Estimated cost</div><div class="value">$${escapeHtml(data.stats.estimatedCostUsd.toFixed(4))}</div></div>
   </div>
+  ${timelineHtml}
   <section class="card"><h2>Site grades</h2>${htmlTable(["Site", "Pages", "Before -&gt; After", "Notes"], siteRows, "No sites were audited.")}</section>
   ${sectionHtml.split("\n").map((chunk) => `<div class="card">${chunk}</div>`).join("\n")}
 </main>
-<footer>Nightlight · model ${escapeHtml(data.modelSpec)} · completed ${escapeHtml(data.finishedAt)}</footer>
+<footer>Nightlight | model ${escapeHtml(data.modelSpec)} | completed ${escapeHtml(data.finishedAt)}</footer>
 </body>
 </html>
-`;
+`.replace(/·/g, " | ");
 }
 
 export function writeReports(runDir, data) {

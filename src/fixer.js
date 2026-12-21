@@ -1,6 +1,6 @@
 import { changedPaths, cleanWorktree, hasWorkingChanges, prepareTargetRepo } from "./git.js";
 import { runTirion } from "./tirion.js";
-import { stripTrailingSlashes } from "./util.js";
+import { cleanErrorMessage, stripTrailingSlashes } from "./util.js";
 
 export function buildFixBrief(site, finding) {
   const subdirRule = site.subdir
@@ -35,7 +35,7 @@ export function buildPullRequestDescription(site, keptFindings) {
     "Kept fixes:"
   ];
   for (const finding of keptFindings) {
-    const detail = finding.triageReason ?? finding.help ?? "";
+    const detail = cleanErrorMessage(finding.triageReason ?? finding.summary ?? finding.help ?? "", 200);
     lines.push(`- ${finding.rule} on ${finding.pageUrl}${detail ? `: ${detail}` : ""}`);
   }
   lines.push("");

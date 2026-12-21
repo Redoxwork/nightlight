@@ -49,13 +49,14 @@ export class RunLog {
     return lastStep;
   }
 
-  append({ agent, description }) {
+  append({ agent, description, maxChars = 200 }) {
     this.step += 1;
+    const limit = Number.isInteger(maxChars) && maxChars > 0 ? maxChars : 200;
     const entry = {
       step: this.step,
       timestamp: this.now().toISOString(),
       agent,
-      description: cleanErrorText(description, 200)
+      description: cleanErrorText(description, limit)
     };
     appendTextFileWithin(this.baseDir, this.filePath, `${JSON.stringify(entry)}\n`, "run log path");
     return entry;

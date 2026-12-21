@@ -9,7 +9,7 @@ import {
   writeFileSync
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { stripTrailingSlashes } from "./util.js";
+import { cleanErrorMessage, stripTrailingSlashes } from "./util.js";
 
 const EXECUTABLE_DIRS = ["/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"];
 const executableCache = new Map();
@@ -236,20 +236,118 @@ export function ghCliExists(env = process.env) {
   return !result.error && result.status === 0;
 }
 
-export function openPullRequest({ dir, branch, title, body, env = process.env, timeoutMs = 120_000 }) {
-  const executable = resolveGhExecutable(env);
-  if (!executable) return { ok: false, reason: "gh executable not found in fixed directories", url: null };
-  const result = spawnSync(
+function sleepSync(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return;
+  const signal = new Int32Array(new SharedArrayBuffer(4));
+  Atomics.wait(signal, 0, 0, ms);
+}
+
+function ghErrorText(result) {
+  if (result.error) return cleanErrorMessage(result.error.message, 500);
+  const text = [result.stderr, result.stdout]
+    .filter((part) => typeof part === "string" && part.trim().length > 0)
+    .join("\n");
+  return cleanErrorMessage(text || `gh exited ${result.status}`, 500);
+}
+
+function runGh(executable, args, { dir, env, timeoutMs }) {
+  return spawnSync(executable, args, { cwd: dir, encoding: "utf8", timeout: timeoutMs, env });
+}
+
+function parsePullRequestInfo(text) {
+  try {
+    const parsed = JSON.parse(String(text ?? "").trim());
+    if (Array.isArray(parsed)) {
+      const found = parsed.find((item) => item && item.number !== undefined && item.number !== null);
+      return found ? { number: found.number, url: found.url ?? null } : null;
+    }
+    if (parsed && parsed.number !== undefined && parsed.number !== null) {
+      return { number: parsed.number, url: parsed.url ?? null };
+    }
+  } catch {
+    // Non-JSON output means no usable pull request metadata.
+  }
+  return null;
+}
+
+function findExistingPullRequest(executable, { dir, branch, env, timeoutMs }) {
+  const listing = runGh(
+    executable,
+    ["pr", "list", "--head", branch, "--state", "open", "--json", "number,url"],
+    { dir, env, timeoutMs }
+  );
+  if (!listing.error && listing.status === 0) {
+    const output = String(listing.stdout ?? "").trim();
+    if (output.startsWith("[") || output.startsWith("{")) {
+      return parsePullRequestInfo(output);
+    }
+  }
+  const view = runGh(executable, ["pr", "view", branch, "--json", "number,url"], { dir, env, timeoutMs });
+  if (!view.error && view.status === 0) {
+    return parsePullRequestInfo(view.stdout);
+  }
+  return null;
+}
+
+function openPullRequestOnce({ executable, dir, branch, title, body, env, timeoutMs }) {
+  const existing = findExistingPullRequest(executable, { dir, branch, env, timeoutMs });
+  if (existing) {
+    const edit = runGh(executable, ["pr", "edit", String(existing.number), "--body", body], {
+      dir,
+      env,
+      timeoutMs
+    });
+    if (!edit.error && edit.status === 0) return { ok: true, reason: null, url: existing.url };
+    return { ok: false, reason: ghErrorText(edit), url: null };
+  }
+  const created = runGh(
     executable,
     ["pr", "create", "--head", branch, "--title", title, "--body", body],
-    { cwd: dir, encoding: "utf8", timeout: timeoutMs, env }
+    { dir, env, timeoutMs }
   );
-  if (result.error) return { ok: false, reason: result.error.message, url: null };
-  if (result.status !== 0) {
-    const text = (result.stderr || result.stdout || `gh exited ${result.status}`).trim();
-    return { ok: false, reason: text.split("\n").slice(-3).join(" | "), url: null };
+  if (created.error || created.status !== 0) {
+    const reason = ghErrorText(created);
+    if (/already exists/i.test(reason)) {
+      const found = findExistingPullRequest(executable, { dir, branch, env, timeoutMs });
+      const target = found?.number ?? branch;
+      const edit = runGh(executable, ["pr", "edit", String(target), "--body", body], {
+        dir,
+        env,
+        timeoutMs
+      });
+      if (!edit.error && edit.status === 0) {
+        return { ok: true, reason: null, url: found?.url ?? null };
+      }
+      return { ok: false, reason: ghErrorText(edit), url: null };
+    }
+    return { ok: false, reason, url: null };
   }
-  const lines = (result.stdout ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
+  const lines = (created.stdout ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
   const url = lines.at(-1) ?? null;
   return { ok: true, reason: null, url };
+}
+
+export function openPullRequest({
+  dir,
+  branch,
+  title,
+  body,
+  env = process.env,
+  timeoutMs = 120_000,
+  retryDelayMs = 10_000,
+  sleep = sleepSync
+}) {
+  const executable = resolveGhExecutable(env);
+  if (!executable) return { ok: false, reason: "gh executable not found in fixed directories", url: null };
+  let last = { ok: false, reason: "pull request failed", url: null };
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      last = openPullRequestOnce({ executable, dir, branch, title, body, env, timeoutMs });
+    } catch (err) {
+      last = { ok: false, reason: cleanErrorMessage(err?.message ?? String(err), 500), url: null };
+    }
+    if (last.ok) return last;
+    if (attempt === 0) sleep(retryDelayMs);
+  }
+  return last;
 }

@@ -243,7 +243,20 @@ async function pauseRun({ store, record, meta, state, runLog, runDir, now }) {
   };
 }
 
-function buildRunContext({ options, env, rootDir, runDir, state, auditor, modelClient, runLog, now }) {
+function buildRunContext({
+  options,
+  env,
+  rootDir,
+  runDir,
+  state,
+  auditor,
+  modelClient,
+  runLog,
+  now,
+  nightRunId,
+  cycleNumber,
+  cycleStartedAt
+}) {
   return createCrewUnitContext({
     rootDir,
     runDir,
@@ -253,7 +266,10 @@ function buildRunContext({ options, env, rootDir, runDir, state, auditor, modelC
     state,
     auditor,
     modelClient,
-    runLog
+    runLog,
+    nightRunId,
+    cycleNumber,
+    cycleStartedAt
   });
 }
 
@@ -509,7 +525,10 @@ export async function runNightlight(options = {}) {
       auditor,
       modelClient,
       runLog,
-      now
+      now,
+      nightRunId: options.nightRunId ?? runId,
+      cycleNumber: options.cycleNumber ?? 1,
+      cycleStartedAt: options.cycleStartedAt ?? state.startedAt ?? state.createdAt ?? null
     });
     const units = new Map();
     const summaries = new Map();

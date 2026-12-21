@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
@@ -38,6 +38,74 @@ function quickAuditor() {
       return { url: "https://portfolio.example/", score: 100, findings: [] };
     },
     async close() {}
+  };
+}
+
+function git(cwd, args) {
+  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout;
+}
+
+function createRemoteSite(rootDir) {
+  const workDir = join(rootDir, "work");
+  const remoteDir = join(rootDir, "remote.git");
+  git(rootDir, ["init", "-b", "main", workDir]);
+  writeFileSync(join(workDir, "index.html"), '<img class="hero" src="hero.png">\n', "utf8");
+  git(workDir, ["add", "-A"]);
+  git(workDir, ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "init"]);
+  git(rootDir, ["clone", "--bare", workDir, remoteDir]);
+  return remoteDir;
+}
+
+function writeFixSite(rootDir, remoteDir) {
+  writeFileSync(
+    join(rootDir, "sites.json"),
+    JSON.stringify({
+      sites: [{ name: "Example Site", url: "https://example.com/", repo: remoteDir, mode: "fix" }]
+    }),
+    "utf8"
+  );
+}
+
+function pageFinding(site) {
+  return {
+    site: site.name,
+    siteSlug: site.slug,
+    pageUrl: "https://example.com/",
+    source: "axe",
+    rule: "image-alt",
+    impact: "serious",
+    description: "Images must have alternate text",
+    help: "Ensure images have alternate text",
+    helpUrl: "https://example.com/rule",
+    selector: "img.hero",
+    html: '<img class="hero" src="hero.png">',
+    failureSummary: "Add alt"
+  };
+}
+
+function fixingAuditor() {
+  let scans = 0;
+  return {
+    async scanSite(site) {
+      scans += 1;
+      if (scans === 1) {
+        return { pages: [{ url: site.url, score: 65, findings: [pageFinding(site)] }] };
+      }
+      return { pages: [{ url: site.url, score: 100, findings: [] }] };
+    },
+    async recheckPage(site, url) {
+      return { url: url ?? "https://example.com/", score: 100, findings: [] };
+    },
+    async close() {}
+  };
+}
+
+function tirionFixer() {
+  return async ({ targetDir }) => {
+    writeFileSync(join(targetDir, "index.html"), '<img class="hero" src="hero.png" alt="Hero">\n', "utf8");
+    return { ok: true, exitCode: 0, stdout: "", stderr: "" };
   };
 }
 
@@ -224,7 +292,138 @@ test("restart after a completed cycle starts cycle N+1 in the same run directory
     const entries = readLog(join(loopDir, "run.log"));
     assert.ok(entries.some((entry) => entry.description === "night shift resumed after restart"));
     const report = readFileSync(join(loopDir, "MORNING_REPORT.md"), "utf8");
-    assert.match(report, /Run `loop-restart-cycle-2`/);
+    assert.match(report, /Run `loop-restart`/);
+    assert.match(report, /Cycles: 2/);
+    assert.match(report, /## Timeline/);
+  } finally {
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});
+
+test("two-cycle night report keeps cycle 1 fixes and grade change when cycle 2 finds nothing", async () => {
+  const rootDir = projectTempDir("nightlight-loop-two-cycle-");
+  try {
+    const remoteDir = createRemoteSite(rootDir);
+    writeFixSite(rootDir, remoteDir);
+    const seen = [];
+    const auditor = fixingAuditor();
+    const stop = new Error("stop after cycle 2");
+    const fixedNow = () => new Date("2026-12-21T01:00:00.000Z");
+    await assert.rejects(
+      () =>
+        runNightlightLoop({
+          config: { ...baseConfig(rootDir, "loop-two-cycle"), dryRun: false },
+          runCycle: (options) => {
+            seen.push(options.cycleNumber);
+            return runNightlight({
+              ...options,
+              dryRun: false,
+              modelSpec: "echo",
+              maxModelCalls: 0,
+              maxTirionCalls: 20,
+              heartbeatMs: 0,
+              env: {},
+              now: fixedNow,
+              auditor,
+              tirionRunner: tirionFixer()
+            });
+          },
+          sleep: async () => {
+            if (seen.length >= 2) throw stop;
+          }
+        }),
+      (err) => err === stop
+    );
+    assert.deepEqual(seen, [1, 2]);
+    const loopDir = join(rootDir, "runs", "loop-two-cycle");
+    const report = readFileSync(join(loopDir, "MORNING_REPORT.md"), "utf8");
+    assert.match(report, /Run `loop-two-cycle`/);
+    assert.match(report, /Cycles: 2/);
+    assert.match(report, /image-alt/);
+    assert.match(report, /D \(65\) -> A \(100\)/);
+    assert.match(report, /cycle 2: re-checked, nothing new/);
+    assert.equal(report.includes("·"), false);
+    const html = readFileSync(join(loopDir, "MORNING_REPORT.html"), "utf8");
+    assert.equal(html.includes("·"), false);
+    assert.match(html, /image-alt/);
+    const night = JSON.parse(readFileSync(join(loopDir, "night.json"), "utf8"));
+    assert.equal(night.cyclesCompleted, 2);
+    assert.equal(night.sites["example-site"].firstGrade.grade, "D");
+    assert.equal(night.sites["example-site"].latestGrade.grade, "A");
+    assert.equal(night.kept.length, 1);
+    assert.equal(night.kept[0].cycleNumber, 1);
+    assert.ok(Number.isFinite(Date.parse(night.kept[0].time)));
+    assert.equal(night.cycles.length, 2);
+    assert.equal(night.cycles[1].quiet, true);
+  } finally {
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});
+
+test("resuming a run with the same run id keeps earlier cycles in the report", async () => {
+  const rootDir = projectTempDir("nightlight-loop-resume-report-");
+  try {
+    const remoteDir = createRemoteSite(rootDir);
+    writeFixSite(rootDir, remoteDir);
+    const auditor = fixingAuditor();
+    const fixedNow = () => new Date("2026-12-21T01:00:00.000Z");
+    const stop = new Error("stop loop");
+    const runCycle = (options) =>
+      runNightlight({
+        ...options,
+        dryRun: false,
+        modelSpec: "echo",
+        maxModelCalls: 0,
+        maxTirionCalls: 20,
+        heartbeatMs: 0,
+        env: {},
+        now: fixedNow,
+        auditor,
+        tirionRunner: tirionFixer()
+      });
+    await assert.rejects(
+      () =>
+        runNightlightLoop({
+          config: { ...baseConfig(rootDir, "loop-resume-report"), dryRun: false },
+          runCycle,
+          sleep: async () => {
+            throw stop;
+          }
+        }),
+      (err) => err === stop
+    );
+    const loopDir = join(rootDir, "runs", "loop-resume-report");
+    const firstReport = readFileSync(join(loopDir, "MORNING_REPORT.md"), "utf8");
+    assert.match(firstReport, /image-alt/);
+
+    let resumedCycle = null;
+    await assert.rejects(
+      () =>
+        runNightlightLoop({
+          config: { ...baseConfig(rootDir, "loop-resume-report"), dryRun: false },
+          runCycle: (options) => {
+            resumedCycle = options.cycleNumber;
+            return runCycle(options);
+          },
+          sleep: async () => {
+            throw stop;
+          }
+        }),
+      (err) => err === stop
+    );
+    assert.equal(resumedCycle, 2);
+    const night = JSON.parse(readFileSync(join(loopDir, "night.json"), "utf8"));
+    assert.equal(night.cyclesCompleted, 2);
+    assert.equal(night.kept.length, 1);
+    assert.equal(night.kept[0].cycleNumber, 1);
+    const report = readFileSync(join(loopDir, "MORNING_REPORT.md"), "utf8");
+    assert.match(report, /Run `loop-resume-report`/);
+    assert.match(report, /Cycles: 2/);
+    assert.match(report, /image-alt/);
+    assert.match(report, /D \(65\) -> A \(100\)/);
+    assert.match(report, /cycle 2: re-checked, nothing new/);
+    const entries = readLog(join(loopDir, "run.log"));
+    assert.ok(entries.some((entry) => entry.description === "night shift resumed after restart"));
   } finally {
     rmSync(rootDir, { recursive: true, force: true });
   }

@@ -17,9 +17,18 @@ import { liveUrlForLocalPage, localUrlForPage, startStaticServer } from "./local
 import { rememberRun } from "./memory.js";
 import { applyModelUsage } from "./model.js";
 import { fixKeyFor, loadRegressionWatch, markRegressions, recordKeptFix, saveRegressionWatch } from "./regression-watch.js";
-import { buildReportData, buildSummaryPrompt, fallbackSummary, writeReports } from "./reporter.js";
+import {
+  buildReportData,
+  buildSummaryPrompt,
+  fallbackSummary,
+  loadNightSummary,
+  mergeCycleIntoNightSummary,
+  nightSummaryToReportData,
+  saveNightSummary,
+  writeReports
+} from "./reporter.js";
 import { triageFindings } from "./triage.js";
-import { stripTrailingSlashes, truncate } from "./util.js";
+import { cleanErrorMessage, stripTrailingSlashes, truncate } from "./util.js";
 
 function numberOrFallback(raw, fallback) {
   const value = Number(raw);
@@ -343,6 +352,26 @@ async function runFixerApply(context, meta, site, finding) {
   };
 }
 
+function keptFindingsForBranch(context, site, currentKept) {
+  const seen = new Set();
+  const merged = [];
+  const add = (finding) => {
+    if (!finding) return;
+    const key = `${finding.pageUrl ?? ""}|${fingerprintFinding(finding)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    merged.push(finding);
+  };
+  const night = context.runDir ? loadNightSummary(context.runDir) : null;
+  for (const entry of night?.kept ?? []) {
+    if (entry.siteSlug !== site.slug) continue;
+    if (entry.branch && site.branch && entry.branch !== site.branch) continue;
+    add(entry);
+  }
+  for (const finding of currentKept) add(finding);
+  return merged;
+}
+
 function openSitePullRequest(context, site, keptFindings, pushed) {
   const fixMode = (site.mode ?? "fix") === "fix";
   if (context.state.dryRun || !fixMode || !pushed || keptFindings.length === 0) {
@@ -358,24 +387,39 @@ function openSitePullRequest(context, site, keptFindings, pushed) {
       summary: `GH_TOKEN is set but gh CLI is missing; skipped pull request for ${site.name}`
     };
   }
-  const title = buildPullRequestTitle(site, keptFindings);
-  const body = buildPullRequestDescription(site, keptFindings);
-  const result = openPullRequest({
-    dir: targetDirFor(context.rootDir, site),
-    branch: site.branch,
-    title,
-    body,
-    env
-  });
+  const allKept = keptFindingsForBranch(context, site, keptFindings);
+  const title = buildPullRequestTitle(site, allKept);
+  const body = buildPullRequestDescription(site, allKept);
+  let result;
+  try {
+    result = openPullRequest({
+      dir: targetDirFor(context.rootDir, site),
+      branch: site.branch,
+      title,
+      body,
+      env,
+      ...(context.options?.prRetryDelayMs !== undefined ? { retryDelayMs: context.options.prRetryDelayMs } : {})
+    });
+  } catch (err) {
+    result = { ok: false, reason: cleanErrorMessage(err?.message ?? String(err), 500), url: null };
+  }
   if (!result.ok) {
+    const reason = result.reason || "unknown error";
+    const prError = `pull request not opened: ${reason}`;
+    try {
+      context.runLog.append({ agent: "fixer", description: reason, maxChars: 500 });
+      context.runLog.append({ agent: "fixer", description: prError });
+    } catch {
+      // Logging the pull request error must never fail the run.
+    }
     return {
       prUrl: site.prUrl ?? null,
-      prError: result.reason,
-      summary: `pull request failed for ${site.name}: ${result.reason}`
+      prError,
+      summary: prError
     };
   }
   return {
-    prUrl: result.url,
+    prUrl: result.url ?? site.prUrl ?? null,
     prError: null,
     summary: `opened pull request for ${site.name}${result.url ? `: ${result.url}` : ""}`
   };
@@ -496,7 +540,20 @@ async function runReport(context, state) {
     }
   }
   saveRegressionWatch(context.rootDir, watch);
-  const data = buildReportData(state, { now: context.now() });
+  const existingNight = loadNightSummary(context.runDir);
+  const night = mergeCycleIntoNightSummary(existingNight, state, {
+    runId: context.nightRunId ?? context.options?.nightRunId ?? state.runId,
+    cycleNumber: context.cycleNumber ?? context.options?.cycleNumber ?? 1,
+    cycleId: state.runId,
+    cycleStartedAt: context.cycleStartedAt ?? context.options?.cycleStartedAt,
+    now: context.now()
+  });
+  let data = nightSummaryToReportData(night);
+  if (night.cycles.length > 1 || !night.summary) {
+    night.summary = fallbackSummary(data);
+    data = { ...data, summary: night.summary };
+  }
+  saveNightSummary(context.runDir, night);
   writeReports(context.runDir, data);
   const memoryResult = await rememberRun({ rootDir: context.rootDir, data });
   const siteCount = Object.keys(state.sites).length;
@@ -545,7 +602,10 @@ export function createCrewUnitContext(options) {
     state: options.state,
     auditor: options.auditor,
     modelClient: options.modelClient,
-    runLog: options.runLog
+    runLog: options.runLog,
+    nightRunId: options.nightRunId ?? null,
+    cycleNumber: options.cycleNumber ?? null,
+    cycleStartedAt: options.cycleStartedAt ?? null
   };
   context.askModel = (request) => askModelWithBudget(context, request);
   return context;
