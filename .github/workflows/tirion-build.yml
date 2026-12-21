@@ -20,11 +20,11 @@ on:
       provider:
         description: "Tirion provider id (google or openrouter)"
         type: string
-        default: google
+        default: openrouter
       model:
         description: "Base model for Tirion's Build role"
         type: string
-        default: gemini-3.5-flash
+        default: deepseek/deepseek-v4.1-flash-1214
       extra_args:
         description: "Extra Tirion arguments (for example a model flag)"
         type: string
@@ -82,7 +82,7 @@ jobs:
       - name: Check the model with a tiny prompt
         if: inputs.mode == 'test'
         run: |
-          for m in "$TIRION_BUILD_BASE_MODEL" gemini-3.1-flash-lite; do
+          for m in "$TIRION_BUILD_BASE_MODEL"; do
             echo "===== model: $m ====="
             TIRION_BUILD_BASE_MODEL="$m" tirion --mode build --access workspace \
               --prompt-permission-mode fail-on-ask --timeout 120 \
