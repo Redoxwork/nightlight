@@ -72,8 +72,8 @@ function toFilePath(filePath) {
   return filePath;
 }
 
-export function resolveRegularFile(filePath, label = "file") {
-  const resolved = resolve(toFilePath(filePath));
+export function resolveRegularFile(baseDir, filePath, label = "file") {
+  const resolved = resolveWithin(baseDir, toFilePath(filePath), label);
   const stats = statSync(resolved);
   if (!stats.isFile()) {
     throw new Error(`${label} is not a regular file: ${resolved}`);
@@ -81,6 +81,6 @@ export function resolveRegularFile(filePath, label = "file") {
   return resolved;
 }
 
-export function readRegularFile(filePath, label = "file") {
-  return readFileSync(resolveRegularFile(filePath, label), "utf8");
+export function readRegularFile(baseDir, filePath, label = "file") {
+  return readFileSync(resolveRegularFile(baseDir, filePath, label), "utf8");
 }

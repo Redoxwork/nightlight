@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -13,6 +12,13 @@ import { runNightlight } from "../src/runner.js";
 import { auditPage } from "../src/scout.js";
 
 process.env.OMEGA_STORE_ENCRYPTION = "off";
+
+const testTempRoot = join(import.meta.dirname, "..", ".nightlight", "test-tmp");
+
+function projectTempDir(prefix) {
+  mkdirSync(testTempRoot, { recursive: true });
+  return mkdtempSync(join(testTempRoot, prefix));
+}
 
 const fixtureDir = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "broken-site");
 
@@ -113,7 +119,7 @@ test("local re-audit of the broken-site fixture keeps its broken-internal-link f
 });
 
 test("pre-check does not mark a broken internal link already fixed when the local copy still has it", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-local-link-"));
+  const rootDir = projectTempDir("nightlight-local-link-");
   try {
     const workDir = join(rootDir, "work");
     const remoteDir = join(rootDir, "remote.git");

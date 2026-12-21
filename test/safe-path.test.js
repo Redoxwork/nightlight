@@ -108,9 +108,10 @@ test("resolveRegularFile resolves files and rejects non-regular paths", () => {
   try {
     const filePath = join(root, "sites.json");
     writeTextAtomic(filePath, "{}");
-    assert.equal(resolveRegularFile(filePath), resolve(filePath));
-    assert.throws(() => resolveRegularFile(root), /not a regular file/);
-    assert.throws(() => resolveRegularFile(join(root, "missing.json")), /ENOENT/);
+    assert.equal(resolveRegularFile(root, filePath), resolve(filePath));
+    assert.throws(() => resolveRegularFile(root, root), /not a regular file/);
+    assert.throws(() => resolveRegularFile(root, join(root, "missing.json")), /ENOENT/);
+    assert.throws(() => resolveRegularFile(root, join(root, "..", "outside.json")), /escapes allowed directory/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -184,6 +184,8 @@ npm start -- --run-id 2026-12-21T01-00-00-000Z
 npm start -- --sites sites.example.json
 ```
 
+The `--sites` file (and `NIGHTLIGHT_SITES`) must resolve to a regular file inside the project root (the current working directory). Paths outside that root are rejected with `--sites must point to a file inside <root>` and exit code `1`.
+
 A completed run exits 0 and prints the report path. A budget pause exits cleanly (0) and prints the durable state location and the step where it paused. Raise `MAX_MODEL_CALLS` (or rerun without that limit) to resume from the paused durable unit.
 
 ### Exit codes

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
@@ -12,6 +11,13 @@ import { createRunTraceSink, openDurableStore } from "../src/omega.js";
 import { runNightlight } from "../src/runner.js";
 
 process.env.OMEGA_STORE_ENCRYPTION = "off";
+
+const testTempRoot = join(import.meta.dirname, "..", ".nightlight", "test-tmp");
+
+function projectTempDir(prefix) {
+  mkdirSync(testTempRoot, { recursive: true });
+  return mkdtempSync(join(testTempRoot, prefix));
+}
 
 const runnerUrl = pathToFileURL(join(process.cwd(), "src", "runner.js")).href;
 
@@ -44,7 +50,7 @@ test("crew workflow defines one named step per agent with deterministic and mode
 });
 
 test("trace sink writes start, finish, failure, retry and resume log lines", () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-trace-"));
+  const rootDir = projectTempDir("nightlight-trace-");
   try {
     const filePath = join(rootDir, "run.log");
     const fixed = new Date("2026-12-21T01:00:00.000Z");
@@ -80,7 +86,7 @@ test("trace sink writes start, finish, failure, retry and resume log lines", () 
 });
 
 test("a killed process resumes the in-flight fix from its own durable run record", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-crash-"));
+  const rootDir = projectTempDir("nightlight-crash-");
   try {
     const remoteDir = join(rootDir, "remote.git");
     const workDir = join(rootDir, "work");

@@ -10,7 +10,7 @@ import {
   rmSync,
   writeFileSync
 } from "node:fs";
-import { hostname, tmpdir } from "node:os";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { replayCrewRun } from "../src/crew-state.js";
@@ -19,6 +19,13 @@ import { acquireRunLock, AlreadyRunningError, lockPathFor } from "../src/run-loc
 import { runNightlight } from "../src/runner.js";
 
 process.env.OMEGA_STORE_ENCRYPTION = "off";
+
+const testTempRoot = join(import.meta.dirname, "..", ".nightlight", "test-tmp");
+
+function projectTempDir(prefix) {
+  mkdirSync(testTempRoot, { recursive: true });
+  return mkdtempSync(join(testTempRoot, prefix));
+}
 
 function git(cwd, args) {
   const result = spawnSync("git", args, { cwd, encoding: "utf8" });
@@ -75,7 +82,7 @@ function isAlive(pid) {
 }
 
 test("item 1: hung Tirion is killed by process group and the fix is recorded blocked", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-hard-tirion-"));
+  const rootDir = projectTempDir("nightlight-hard-tirion-");
   try {
     const remoteDir = createRemoteSite(rootDir);
     writeSites(rootDir, { name: "Example Site", url: "https://example.com", repo: remoteDir });
@@ -137,7 +144,7 @@ test("item 1: hung Tirion is killed by process group and the fix is recorded blo
 });
 
 test("item 3: run lock rejects a fresh holder and takes over a stale lock", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-hard-lock-"));
+  const rootDir = projectTempDir("nightlight-hard-lock-");
   try {
     const now = () => new Date("2026-12-21T01:00:00.000Z");
     const lock = acquireRunLock({ rootDir, runId: "run-1", now, heartbeatMs: 0 });
@@ -175,7 +182,7 @@ test("item 3: run lock rejects a fresh holder and takes over a stale lock", asyn
 });
 
 test("item 3: attempts per finding step are capped at 3 and the run moves on", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-hard-attempts-"));
+  const rootDir = projectTempDir("nightlight-hard-attempts-");
   try {
     const remoteDir = createRemoteSite(rootDir);
     writeSites(rootDir, { name: "Example Site", url: "https://example.com", repo: remoteDir });
@@ -231,7 +238,7 @@ test("item 3: attempts per finding step are capped at 3 and the run moves on", a
 });
 
 test("item 4: a damaged Omega store is moved aside and resume keeps kept fixes and branch date", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-hard-damaged-"));
+  const rootDir = projectTempDir("nightlight-hard-damaged-");
   try {
     const remoteDir = createRemoteSite(rootDir);
     writeSites(rootDir, { name: "Example Site", url: "https://example.com", repo: remoteDir });
@@ -309,7 +316,7 @@ test("item 4: a damaged Omega store is moved aside and resume keeps kept fixes a
 });
 
 test("item 5: a later finding already resolved by an earlier fix does not call Tirion", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-hard-alreadyfixed-"));
+  const rootDir = projectTempDir("nightlight-hard-alreadyfixed-");
   try {
     const remoteDir = createRemoteSite(rootDir);
     writeSites(rootDir, { name: "Example Site", url: "https://example.com", repo: remoteDir });
@@ -368,7 +375,7 @@ test("item 5: a later finding already resolved by an earlier fix does not call T
 });
 
 test("item 6: MAX_TIRION_CALLS defers remaining findings and shows them in the report", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-hard-tirion-budget-"));
+  const rootDir = projectTempDir("nightlight-hard-tirion-budget-");
   try {
     const remoteDir = createRemoteSite(rootDir);
     writeSites(rootDir, { name: "Example Site", url: "https://example.com", repo: remoteDir });
@@ -446,7 +453,7 @@ test("item 6: MAX_TIRION_CALLS defers remaining findings and shows them in the r
 });
 
 test("item 6: MAX_TIRION_CALLS=0 never calls Tirion", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-hard-tirion-zero-"));
+  const rootDir = projectTempDir("nightlight-hard-tirion-zero-");
   try {
     const remoteDir = createRemoteSite(rootDir);
     writeSites(rootDir, { name: "Example Site", url: "https://example.com", repo: remoteDir });

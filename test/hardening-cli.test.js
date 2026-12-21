@@ -8,7 +8,7 @@ import {
   rmSync,
   writeFileSync
 } from "node:fs";
-import { hostname, tmpdir } from "node:os";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
@@ -21,6 +21,13 @@ import { runNightlight } from "../src/runner.js";
 import { cleanErrorText } from "../src/util.js";
 
 process.env.OMEGA_STORE_ENCRYPTION = "off";
+
+const testTempRoot = join(import.meta.dirname, "..", ".nightlight", "test-tmp");
+
+function projectTempDir(prefix) {
+  mkdirSync(testTempRoot, { recursive: true });
+  return mkdtempSync(join(testTempRoot, prefix));
+}
 
 const runnerUrl = pathToFileURL(join(process.cwd(), "src", "runner.js")).href;
 const cliUrl = pathToFileURL(join(process.cwd(), "src", "cli.js")).href;
@@ -83,7 +90,7 @@ async function readRunState(rootDir, runId) {
 }
 
 async function runSignalCase(signal, expectedCode) {
-  const rootDir = mkdtempSync(join(tmpdir(), `nightlight-signal-${signal.toLowerCase()}-`));
+  const rootDir = projectTempDir(`nightlight-signal-${signal.toLowerCase()}-`);
   try {
     writeSites(rootDir, { name: "Portfolio", url: "https://portfolio.example/", mode: "audit-only" });
     const markerPath = join(rootDir, "scan-started");
@@ -170,9 +177,9 @@ test("item 7: ANSI codes, extra lines and long errors are cleaned in run.log and
   assert.equal(cleanErrorText(noisy), "browser exploded");
   assert.ok(cleanErrorText(`\u001b[31m${"a".repeat(400)}\u001b[0m`).length <= 200);
 
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-hard-noise-"));
+  const rootDir = projectTempDir("nightlight-hard-noise-");
   try {
-    const dir = mkdtempSync(join(tmpdir(), "nightlight-hard-log-"));
+    const dir = projectTempDir("nightlight-hard-log-");
     try {
       const log = new RunLog({ filePath: join(dir, "run.log") });
       const entry = log.append({ agent: "system", description: noisy });
@@ -251,7 +258,7 @@ test("item 7: ANSI codes, extra lines and long errors are cleaned in run.log and
 });
 
 test("item 9: a missing sites file fails clearly even when an active run exists", () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-hard-sites-"));
+  const rootDir = projectTempDir("nightlight-hard-sites-");
   try {
     mkdirSync(join(rootDir, ".nightlight"), { recursive: true });
     writeFileSync(
@@ -274,7 +281,7 @@ test("item 9: a missing sites file fails clearly even when an active run exists"
 });
 
 test("item 9: auto-resume is skipped when the active run used another sites file", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-hard-sites-diff-"));
+  const rootDir = projectTempDir("nightlight-hard-sites-diff-");
   try {
     writeSites(rootDir, { name: "Run A", url: "https://a.example/", mode: "audit-only" }, "sites-a.json");
     writeSites(rootDir, { name: "Run B", url: "https://b.example/", mode: "audit-only" }, "sites-b.json");
@@ -321,9 +328,16 @@ test("item 9: auto-resume is skipped when the active run used another sites file
 });
 
 test("item 10: CLI exits 75 when the run lock is held and 1 on fatal errors", () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-hard-exitcodes-"));
+  const rootDir = projectTempDir("nightlight-hard-exitcodes-");
   try {
     writeSites(rootDir, { name: "Portfolio", url: "https://portfolio.example/", mode: "audit-only" });
+    const outside = spawnSync(
+      process.execPath,
+      [join(process.cwd(), "src", "cli.js"), "--sites", join(process.cwd(), "..", "outside-sites.json"), "--dry-run"],
+      { cwd: process.cwd(), encoding: "utf8" }
+    );
+    assert.equal(outside.status, 1);
+    assert.match(outside.stderr, /--sites must point to a file inside/);
     mkdirSync(join(rootDir, "runs", "locked"), { recursive: true });
     writeFileSync(
       join(rootDir, "runs", "locked", "lock.json"),
@@ -362,7 +376,7 @@ test("item 10: CLI exits 75 when the run lock is held and 1 on fatal errors", ()
 });
 
 test("item 12: a run crossing midnight keeps the branch name from the run start date", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-hard-midnight-"));
+  const rootDir = projectTempDir("nightlight-hard-midnight-");
   try {
     const remoteDir = createRemoteSite(rootDir);
     writeSites(rootDir, { name: "Example Site", url: "https://example.com", repo: remoteDir });
@@ -426,7 +440,7 @@ test("item 12: a run crossing midnight keeps the branch name from the run start 
 });
 
 test("item 12: a loop cycle after midnight keeps the branch date saved in loop state", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-hard-loop-date-"));
+  const rootDir = projectTempDir("nightlight-hard-loop-date-");
   try {
     writeSites(rootDir, { name: "Example Site", url: "https://example.com/", mode: "audit-only" });
     const loopDir = join(rootDir, "runs", "night-shift");

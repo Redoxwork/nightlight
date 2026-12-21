@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { loadConfig } from "../src/config.js";
 import { loadSites, parseSites } from "../src/sites.js";
+
+const testTempRoot = join(import.meta.dirname, "..", ".nightlight", "test-tmp");
+
+function projectTempDir(prefix) {
+  mkdirSync(testTempRoot, { recursive: true });
+  return mkdtempSync(join(testTempRoot, prefix));
+}
 
 test("loadConfig uses safe defaults when env and args are empty", () => {
   const config = loadConfig({ env: {}, args: {} });
@@ -179,7 +185,7 @@ test("sites.json lists the demo fix site and the audit-only portfolio", () => {
 });
 
 test("loadSites reads a JSON file and reports read errors", () => {
-  const dir = mkdtempSync(join(tmpdir(), "nightlight-sites-"));
+  const dir = projectTempDir("nightlight-sites-");
   try {
     const filePath = join(dir, "sites.json");
     writeFileSync(
@@ -190,6 +196,10 @@ test("loadSites reads a JSON file and reports read errors", () => {
     assert.equal(loadSites(filePath)[0].slug, "example");
     assert.throws(() => loadSites(join(dir, "missing.json")), /could not read sites config/);
     assert.throws(() => loadSites(dir), /not a regular file/);
+    assert.throws(
+      () => loadSites(join(process.cwd(), "..", "outside-sites.json")),
+      /--sites must point to a file inside/
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

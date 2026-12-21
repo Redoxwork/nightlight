@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { replayCrewRun } from "../src/crew-state.js";
@@ -10,6 +9,13 @@ import { openDurableStore } from "../src/omega.js";
 import { runNightlight } from "../src/runner.js";
 
 process.env.OMEGA_STORE_ENCRYPTION = "off";
+
+const testTempRoot = join(import.meta.dirname, "..", ".nightlight", "test-tmp");
+
+function projectTempDir(prefix) {
+  mkdirSync(testTempRoot, { recursive: true });
+  return mkdtempSync(join(testTempRoot, prefix));
+}
 
 function git(cwd, args) {
   const result = spawnSync("git", args, { cwd, encoding: "utf8" });
@@ -99,7 +105,7 @@ async function readRun(rootDir, runId) {
 }
 
 test("dry-run pauses cleanly on the model budget and resumes from the saved durable step", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-runner-"));
+  const rootDir = projectTempDir("nightlight-runner-");
   try {
     writeSites(rootDir, { name: "Example Site" });
     const { auditor, state: auditState } = fakeAuditor({
@@ -184,7 +190,7 @@ test("dry-run pauses cleanly on the model budget and resumes from the saved dura
 });
 
 test("live run applies a safe fix through Tirion, gatekeeps it, commits and pushes the branch", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-runner-live-"));
+  const rootDir = projectTempDir("nightlight-runner-live-");
   try {
     const remoteDir = createRemoteSite(rootDir);
     writeSites(rootDir, { name: "Example Site", repo: remoteDir });
@@ -240,7 +246,7 @@ test("live run applies a safe fix through Tirion, gatekeeps it, commits and push
 });
 
 test("gatekeeper rejects and reverts a fix that leaves the violation or adds a new one", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-runner-reject-"));
+  const rootDir = projectTempDir("nightlight-runner-reject-");
   try {
     const remoteDir = createRemoteSite(rootDir);
     writeSites(rootDir, { name: "Example Site", repo: remoteDir });

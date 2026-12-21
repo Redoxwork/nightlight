@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
@@ -9,6 +8,13 @@ import { loadLoopState, runNightlightLoop } from "../src/loop.js";
 import { runNightlight } from "../src/runner.js";
 
 process.env.OMEGA_STORE_ENCRYPTION = "off";
+
+const testTempRoot = join(import.meta.dirname, "..", ".nightlight", "test-tmp");
+
+function projectTempDir(prefix) {
+  mkdirSync(testTempRoot, { recursive: true });
+  return mkdtempSync(join(testTempRoot, prefix));
+}
 
 const loopUrl = pathToFileURL(join(process.cwd(), "src", "loop.js")).href;
 const runnerUrl = pathToFileURL(join(process.cwd(), "src", "runner.js")).href;
@@ -59,7 +65,7 @@ function readLog(filePath) {
 }
 
 test("killing during cycle 3 resumes cycle 3 from its saved Omega step on restart", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-loop-kill-"));
+  const rootDir = projectTempDir("nightlight-loop-kill-");
   try {
     writeSites(rootDir);
     const markerPath = join(rootDir, "cycle-3-started");
@@ -157,7 +163,7 @@ test("killing during cycle 3 resumes cycle 3 from its saved Omega step on restar
 });
 
 test("restart after a completed cycle starts cycle N+1 in the same run directory", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-loop-restart-"));
+  const rootDir = projectTempDir("nightlight-loop-restart-");
   try {
     writeSites(rootDir);
     const loopDir = join(rootDir, "runs", "loop-restart");

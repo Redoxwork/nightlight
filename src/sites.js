@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { readRegularFile } from "./safe-path.js";
 import { slugify, stripTrailingSlashes } from "./util.js";
 
@@ -67,11 +68,15 @@ export function parseSites(input) {
   });
 }
 
-export function loadSites(filePath) {
+export function loadSites(filePath, rootDir = process.cwd()) {
+  const root = resolve(rootDir);
   let raw;
   try {
-    raw = JSON.parse(readRegularFile(filePath, "sites config"));
+    raw = JSON.parse(readRegularFile(root, filePath, "sites config"));
   } catch (err) {
+    if (/escapes allowed directory/.test(err.message)) {
+      throw new Error(`--sites must point to a file inside ${root}`, { cause: err });
+    }
     throw new Error(`could not read sites config ${filePath}: ${err.message}`, { cause: err });
   }
   return parseSites(raw);

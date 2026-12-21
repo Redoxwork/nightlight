@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { replayCrewRun } from "../src/crew-state.js";
@@ -9,6 +8,13 @@ import { openDurableStore } from "../src/omega.js";
 import { runNightlight } from "../src/runner.js";
 
 process.env.OMEGA_STORE_ENCRYPTION = "off";
+
+const testTempRoot = join(import.meta.dirname, "..", ".nightlight", "test-tmp");
+
+function projectTempDir(prefix) {
+  mkdirSync(testTempRoot, { recursive: true });
+  return mkdtempSync(join(testTempRoot, prefix));
+}
 
 function git(cwd, args) {
   const result = spawnSync("git", args, { cwd, encoding: "utf8" });
@@ -119,7 +125,7 @@ function tirionFixRunner(counter) {
 }
 
 test("later loop cycles audit a subdir fix branch locally and do not repeat fixes", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-branch-audit-"));
+  const rootDir = projectTempDir("nightlight-branch-audit-");
   try {
     const remoteDir = createSubdirRemoteSite(rootDir);
     writeSite(rootDir, remoteDir);
@@ -169,7 +175,7 @@ test("later loop cycles audit a subdir fix branch locally and do not repeat fixe
 });
 
 test("a kept fix reverted on the subdir branch is reported as one regression", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-branch-regression-"));
+  const rootDir = projectTempDir("nightlight-branch-regression-");
   try {
     const remoteDir = createSubdirRemoteSite(rootDir);
     writeSite(rootDir, remoteDir);

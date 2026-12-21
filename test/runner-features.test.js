@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { replayCrewRun } from "../src/crew-state.js";
@@ -9,6 +8,13 @@ import { openDurableStore } from "../src/omega.js";
 import { runNightlight } from "../src/runner.js";
 
 process.env.OMEGA_STORE_ENCRYPTION = "off";
+
+const testTempRoot = join(import.meta.dirname, "..", ".nightlight", "test-tmp");
+
+function projectTempDir(prefix) {
+  mkdirSync(testTempRoot, { recursive: true });
+  return mkdtempSync(join(testTempRoot, prefix));
+}
 
 function git(cwd, args) {
   const result = spawnSync("git", args, { cwd, encoding: "utf8" });
@@ -56,7 +62,7 @@ async function readRunState(rootDir, runId) {
 }
 
 test("a failed scan is reported as a failed audit, never a perfect page", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-scanfail-"));
+  const rootDir = projectTempDir("nightlight-scanfail-");
   try {
     writeSites(rootDir, { name: "Example Site", url: "https://example.com", repo: "https://example.com/site.git" });
     const auditor = {
@@ -86,7 +92,7 @@ test("a failed scan is reported as a failed audit, never a perfect page", async 
 });
 
 test("audit-only sites report findings as needs-human and never run the Fixer", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-auditonly-"));
+  const rootDir = projectTempDir("nightlight-auditonly-");
   try {
     writeSites(rootDir, { name: "Portfolio", url: "https://portfolio.example/", mode: "audit-only" });
     let tirionCalled = false;
@@ -134,7 +140,7 @@ test("audit-only sites report findings as needs-human and never run the Fixer", 
 });
 
 test("regression watch reports a previously kept fix that reappears in a later run", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-regression-"));
+  const rootDir = projectTempDir("nightlight-regression-");
   try {
     const remoteDir = createRemoteSite(rootDir);
     writeSites(rootDir, { name: "Example Site", url: "https://example.com", repo: remoteDir });
@@ -192,7 +198,7 @@ test("regression watch reports a previously kept fix that reappears in a later r
 });
 
 test("fix mode pushes the branch and opens one pull request when GH_TOKEN and gh exist", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-pr-"));
+  const rootDir = projectTempDir("nightlight-pr-");
   try {
     const remoteDir = createRemoteSite(rootDir);
     writeSites(rootDir, { name: "Example Site", url: "https://example.com", repo: remoteDir });
