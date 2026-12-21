@@ -1,0 +1,67 @@
+tirion: session sess_d08f48917b2dcbdc
+tool: shell, ls -la src test docs/tirion-prompts && cat package.json
+tool: read_slice, src/loop.js
+tool: read_slice, src/units.js
+tool: shell, ls test && wc -l src/reporter.js src/runner.js src/crew-state.js src/findings.js test/*.js
+tool: read_slice, src/findings.js
+tool: read_slice, src/crew-state.js
+tool: read_slice, src/reporter.js
+tool: read_slice, src/reporter.js
+tool: read_slice, test/loop.test.js
+tool: read_slice, test/reporter.test.js
+tool: read_slice, src/runner.js
+tool: read_slice, src/runner.js
+tool: read_slice, test/hardening.test.js
+tool: read_slice, docs/tirion-prompts/09-whole-night-report.md
+tool: read_slice, docs/tirion-prompts/05-hardening.md
+tool: read_slice, test/runner-features.test.js
+tool: read_slice, src/omega.js
+tool: shell, grep -rn "handoff\|attempt\|night.json\|loop.json\|fingerprint" src test README.md docs --exclude-dir=.git | head -120
+tool: read_slice, test/crew.test.js
+tool: read_slice, src/triage.js
+tool: read_slice, src/fixer.js
+tool: shell, ls -la docs/tirion-sessions && sed -n '1,240p' docs/tirion-sessions/20261221T153219Z-10-retry-limits.txt
+tool: shell, git log --oneline -15 && git status --short
+tool: shell, sed -n '150,260p' README.md && sed -n '400,480p' test/hardening-cli.test.js
+tool: read_slice, src/gatekeeper.js
+tool: shell, grep -rn "tirionRunner\|fakeTirion\|writeFileSync.*tirion\|cannot fix" test | head -80 && sed -n '1,180p' src/tirion.js
+tool: shell, grep -rn "broken-internal-link\|broken-external-link\|source: \"link-check\"\|targetUrl" src/scout.js src/local-site.js src -n | head -80
+tool: read_slice, test/runner.test.js
+tool: read_slice, src/scout.js
+tool: read_slice, src/regression-watch.js
+tool: read_slice, src/util.js
+tool: read_slice, test/gatekeeper.test.js
+tool: read_slice, test/units.test.js
+tool: apply_patch, src/reporter.js
+tool: apply_patch, src/reporter.js
+tool: apply_patch, src/retry-limits.js
+tool: apply_patch, src/units.js
+tool: apply_patch, src/crew-state.js
+tool: read_slice, src/store.js
+tool: read_slice, src/run-log.js
+tool: apply_patch, test/loop.test.js
+tool: shell, sed -n '425,470p' test/loop.test.js | cat -A | head -50 && node --check src/reporter.js && node --check src/retry-limits.js && node --check src/units.js && node --check src/crew-state.js && node --check test/loop.test.js
+tool: shell, node --test test/loop.test.js test/reporter.test.js test/runner.test.js test/runner-features.test.js test/hardening.test.js
+tool: shell, npm run lint && npm run coverage
+Implemented retry limits and unique report counts.
+
+### Changes
+- **Run-level attempt tracking** (`src/retry-limits.js`, persisted in `runs/<run-id>/night.json`):
+  - Tracks rejected/blocked attempts per finding fingerprint across cycles, restarts, and machine handoffs.
+  - Hashes the affected element HTML; retries are allowed again only if that hash changes.
+- **Per-finding cap** (`src/units.js`, `src/crew-state.js`):
+  - Sends a finding to Tirion at most twice.
+  - After the second rejected/blocked attempt, records `gave up after 2 attempts: <last reason>` and marks it `needs-human` for the rest of the run.
+- **Deduplicated reports** (`src/reporter.js`):
+  - Rejected and blocked entries are unique per fingerprint; failed audits are unique per site and page.
+  - Each entry tracks and displays attempts (e.g. `2 attempts`, `3 attempts`).
+  - Needs-human entries are deduplicated by fingerprint, and timeline counts only include newly seen items for each cycle.
+- **Tests** (`test/loop.test.js`):
+  - Three-cycle unfixable finding calls Tirion exactly twice and reports once under Needs human.
+  - Dead page across three cycles produces one failed audit with three attempts.
+
+### Verification
+- `npm run lint` passed.
+- `npm run coverage` passed: 125 tests, 0 failures.
+- No git commits created.
+tirion: completed in 3m 11s, 44 tool calls, 26 files, deepseek/deepseek-v4.1-flash-1214, 1,957,459 input and 46,177 output tokens, $0.06, session sess_d08f48917b2dcbdc

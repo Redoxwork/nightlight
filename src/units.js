@@ -18,6 +18,11 @@ import { rememberRun } from "./memory.js";
 import { applyModelUsage } from "./model.js";
 import { fixKeyFor, loadRegressionWatch, markRegressions, recordKeptFix, saveRegressionWatch } from "./regression-watch.js";
 import {
+  clearFindingAttempts,
+  recordFindingAttempt,
+  retryDecisionFor
+} from "./retry-limits.js";
+import {
   buildReportData,
   buildSummaryPrompt,
   fallbackSummary,
@@ -233,6 +238,35 @@ async function triageNoteFor(context, site, queued, needsHuman) {
   };
 }
 
+function reindexQueuedFindings(findings) {
+  const queued = findings.filter((finding) => finding.status === "queued");
+  queued.forEach((finding, index) => {
+    finding.fixIndex = index + 1;
+    finding.fixTotal = queued.length;
+  });
+}
+
+function applyRetryLimits(context, site) {
+  for (const finding of site.findings) {
+    if (finding.status !== "queued") continue;
+    const decision = retryDecisionFor({
+      runDir: context.runDir,
+      runId: context.state.runId,
+      site,
+      finding,
+      now: context.now
+    });
+    if (decision.allowed) continue;
+    finding.status = "needs-human";
+    finding.reason = decision.reason;
+    finding.triageReason = decision.reason;
+    finding.gaveUp = true;
+    finding.attempts = decision.attempts;
+    delete finding.fixIndex;
+    delete finding.fixTotal;
+  }
+}
+
 async function runTriage(context, site) {
   site.findings = triageFindings(site.findings);
   const recoveredKept = new Set(context.state.recoveredKeptKeys ?? []);
@@ -246,11 +280,6 @@ async function runTriage(context, site) {
       delete finding.fixIndex;
       delete finding.fixTotal;
     }
-    const queued = site.findings.filter((finding) => finding.status === "queued");
-    queued.forEach((finding, index) => {
-      finding.fixIndex = index + 1;
-      finding.fixTotal = queued.length;
-    });
   }
   if ((site.mode ?? "fix") === "audit-only") {
     for (const finding of site.findings) {
@@ -261,6 +290,8 @@ async function runTriage(context, site) {
       delete finding.fixTotal;
     }
   }
+  applyRetryLimits(context, site);
+  reindexQueuedFindings(site.findings);
   const queued = site.findings.filter((finding) => finding.status === "queued").length;
   const needsHuman = site.findings.filter((finding) => finding.status === "needs-human").length;
   let modelUsage = null;
@@ -314,6 +345,25 @@ async function runFixerApply(context, meta, site, finding) {
       };
     }
   }
+  const retryDecision = retryDecisionFor({
+    runDir: context.runDir,
+    runId: context.state.runId,
+    site,
+    finding,
+    now: context.now
+  });
+  if (!retryDecision.allowed) {
+    return {
+      findingId: finding.id,
+      status: "needs-human",
+      reason: retryDecision.reason,
+      triageReason: retryDecision.reason,
+      attempts: retryDecision.attempts,
+      gaveUp: true,
+      gaveUpReason: retryDecision.reason,
+      summary: `fix ${index} of ${total} ${retryDecision.reason}: ${finding.rule} on ${finding.pageUrl}`
+    };
+  }
   const maxTirionCalls = context.state.maxTirionCalls ?? DEFAULT_MAX_TIRION_CALLS;
   const tirionCalls = context.state.tirionCalls ?? 0;
   if (maxTirionCalls <= 0 || tirionCalls >= maxTirionCalls) {
@@ -334,10 +384,38 @@ async function runFixerApply(context, meta, site, finding) {
     ...(context.options.tirionRunner ? { tirionRunner: context.options.tirionRunner } : {})
   });
   if (!result.ok) {
+    const outcome = result.status ?? "blocked";
+    const attempt =
+      outcome === "blocked"
+        ? recordFindingAttempt({
+            runDir: context.runDir,
+            runId: context.state.runId,
+            site,
+            finding,
+            outcome: "blocked",
+            reason: result.reason,
+            now: context.now
+          })
+        : null;
+    if (attempt?.gaveUp) {
+      return {
+        findingId: finding.id,
+        status: "needs-human",
+        reason: attempt.gaveUpReason,
+        triageReason: attempt.gaveUpReason,
+        attempts: attempt.attempts,
+        gaveUp: true,
+        gaveUpReason: attempt.gaveUpReason,
+        exitCode: result.exitCode ?? null,
+        tirionCall: result.tirionCalled === true,
+        summary: `fix ${index} of ${total} ${attempt.gaveUpReason}: ${finding.rule} on ${finding.pageUrl}`
+      };
+    }
     return {
       findingId: finding.id,
-      status: result.status ?? "blocked",
+      status: outcome,
       reason: result.reason,
+      ...(attempt ? { attempts: attempt.attempts } : {}),
       exitCode: result.exitCode ?? null,
       tirionCall: result.tirionCalled === true,
       summary: `fix ${index} of ${total} blocked: ${result.reason}: ${finding.rule} on ${finding.pageUrl}`
@@ -491,6 +569,7 @@ async function runGatekeeper(context, meta, site) {
     outcome = { kept: false, reason: `gatekeeper error: ${err.message}` };
   }
   if (outcome.kept) {
+    clearFindingAttempts({ runDir: context.runDir, site, finding });
     const watch = loadRegressionWatch(context.rootDir);
     recordKeptFix(watch, site, finding, context.now().toISOString());
     saveRegressionWatch(context.rootDir, watch);
@@ -503,10 +582,33 @@ async function runGatekeeper(context, meta, site) {
       summary: `kept fix ${index} of ${total}: ${finding.rule} on ${finding.pageUrl} (score ${pageState.score} -> ${outcome.score})`
     };
   }
+  const attempt = recordFindingAttempt({
+    runDir: context.runDir,
+    runId: context.state.runId,
+    site,
+    finding,
+    outcome: "rejected",
+    reason: outcome.reason,
+    now: context.now
+  });
+  if (attempt.gaveUp) {
+    return {
+      findingId: finding.id,
+      status: "needs-human",
+      kept: false,
+      reason: attempt.gaveUpReason,
+      triageReason: attempt.gaveUpReason,
+      attempts: attempt.attempts,
+      gaveUp: true,
+      gaveUpReason: attempt.gaveUpReason,
+      summary: `rejected fix ${index} of ${total} ${attempt.gaveUpReason}: ${finding.rule} on ${finding.pageUrl}`
+    };
+  }
   return {
     findingId: finding.id,
     kept: false,
     reason: outcome.reason,
+    attempts: attempt.attempts,
     summary: `rejected fix ${index} of ${total}: ${finding.rule} on ${finding.pageUrl}: ${outcome.reason}`
   };
 }

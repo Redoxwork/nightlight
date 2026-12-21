@@ -428,3 +428,123 @@ test("resuming a run with the same run id keeps earlier cycles in the report", a
     rmSync(rootDir, { recursive: true, force: true });
   }
 });
+
+test("three cycles with an unfixable finding call Tirion twice and report it once under Needs human", async () => {
+  const rootDir = projectTempDir("nightlight-loop-retry-limit-");
+  try {
+    const remoteDir = createRemoteSite(rootDir);
+    writeFixSite(rootDir, remoteDir);
+    let calls = 0;
+    const auditor = {
+      async scanSite(site) {
+        return {
+          pages: [{ url: "https://example.com/", score: 65, findings: [pageFinding(site)] }]
+        };
+      },
+      async recheckPage() {
+        return { url: "https://example.com/", score: 65, findings: [] };
+      },
+      async close() {}
+    };
+    const tirionRunner = async () => {
+      calls += 1;
+      return { ok: true, exitCode: 0, stdout: "", stderr: "" };
+    };
+    const seen = [];
+    const stop = new Error("stop after cycle 3");
+    const fixedNow = () => new Date("2026-12-21T01:00:00.000Z");
+    await assert.rejects(
+      () =>
+        runNightlightLoop({
+          config: { ...baseConfig(rootDir, "retry-limit"), dryRun: false },
+          runCycle: (options) => {
+            seen.push(options.cycleNumber);
+            return runNightlight({
+              ...options,
+              dryRun: false,
+              modelSpec: "echo",
+              maxModelCalls: 0,
+              maxTirionCalls: 20,
+              heartbeatMs: 0,
+              env: {},
+              now: fixedNow,
+              auditor,
+              tirionRunner
+            });
+          },
+          sleep: async () => {
+            if (seen.length >= 3) throw stop;
+          }
+        }),
+      (err) => err === stop
+    );
+    assert.deepEqual(seen, [1, 2, 3]);
+    assert.equal(calls, 2);
+    const loopDir = join(rootDir, "runs", "retry-limit");
+    const night = JSON.parse(readFileSync(join(loopDir, "night.json"), "utf8"));
+    assert.equal(night.needsHuman.length, 1);
+    assert.equal(night.needsHuman[0].attempts, 2);
+    assert.match(night.needsHuman[0].triageReason, /gave up after 2 attempts: Tirion exited 0 but made no changes/);
+    assert.equal(night.blocked.length, 1);
+    assert.equal(night.blocked[0].attempts, 2);
+    assert.equal(night.cycles.length, 3);
+    assert.equal(night.cycles[2].quiet, true);
+    const report = readFileSync(join(loopDir, "MORNING_REPORT.md"), "utf8");
+    assert.equal((report.match(/gave up after 2 attempts/g) ?? []).length, 1);
+    assert.match(report, /2 attempts/);
+  } finally {
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});
+
+test("a dead page across three cycles is one failed audit with three attempts", async () => {
+  const rootDir = projectTempDir("nightlight-loop-dead-page-");
+  try {
+    writeSites(rootDir);
+    const auditor = {
+      async scanSite(site) {
+        return { pages: [{ url: site.url, failed: true, error: "dead site" }] };
+      },
+      async recheckPage() {
+        return { url: "https://portfolio.example/", score: 100, findings: [] };
+      },
+      async close() {}
+    };
+    const seen = [];
+    const stop = new Error("stop after cycle 3");
+    await assert.rejects(
+      () =>
+        runNightlightLoop({
+          config: baseConfig(rootDir, "dead-page"),
+          runCycle: (options) => {
+            seen.push(options.cycleNumber);
+            return runNightlight({
+              ...options,
+              dryRun: true,
+              modelSpec: "echo",
+              maxModelCalls: 0,
+              heartbeatMs: 0,
+              now: () => new Date("2026-12-21T01:00:00.000Z"),
+              auditor
+            });
+          },
+          sleep: async () => {
+            if (seen.length >= 3) throw stop;
+          }
+        }),
+      (err) => err === stop
+    );
+    assert.deepEqual(seen, [1, 2, 3]);
+    const loopDir = join(rootDir, "runs", "dead-page");
+    const night = JSON.parse(readFileSync(join(loopDir, "night.json"), "utf8"));
+    assert.equal(night.failedAudits.length, 1);
+    assert.equal(night.failedAudits[0].url, "https://portfolio.example/");
+    assert.equal(night.failedAudits[0].attempts, 3);
+    assert.equal(night.cycles[1].quiet, true);
+    const report = readFileSync(join(loopDir, "MORNING_REPORT.md"), "utf8");
+    assert.equal((report.match(/https:\/\/portfolio\.example\//g) ?? []).length >= 1, true);
+    assert.match(report, /3 attempts/);
+  } finally {
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});

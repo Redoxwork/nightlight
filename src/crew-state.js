@@ -80,6 +80,13 @@ function applyTriageResult(site, result) {
   site.phase = "triaged";
 }
 
+function applyAttemptResult(finding, result) {
+  if (Number.isInteger(result.attempts)) finding.attempts = result.attempts;
+  if (result.gaveUp === true) finding.gaveUp = true;
+  if (typeof result.gaveUpReason === "string") finding.gaveUpReason = result.gaveUpReason;
+  if (typeof result.triageReason === "string") finding.triageReason = result.triageReason;
+}
+
 function applyFixerResult(site, result) {
   if (result.finalize) {
     site.pushed = Boolean(result.pushed);
@@ -93,6 +100,7 @@ function applyFixerResult(site, result) {
   if (finding) {
     finding.status = result.status;
     finding.reason = result.reason ?? null;
+    applyAttemptResult(finding, result);
     if (result.exitCode !== undefined) finding.exitCode = result.exitCode;
   }
   site.phase = "fixing";
@@ -104,11 +112,21 @@ function applyGatekeeperResult(site, result) {
   if (result.status === "blocked") {
     finding.status = "blocked";
     finding.reason = result.reason ?? "too many attempts";
+    applyAttemptResult(finding, result);
+    site.phase = "fixing";
+    return;
+  }
+  if (result.status === "needs-human") {
+    finding.status = "needs-human";
+    finding.reason = result.reason ?? null;
+    finding.triageReason = result.triageReason ?? result.reason ?? "gave up after 2 attempts";
+    applyAttemptResult(finding, result);
     site.phase = "fixing";
     return;
   }
   finding.status = result.kept ? "fixed" : "rejected";
   finding.reason = result.kept ? null : result.reason ?? null;
+  applyAttemptResult(finding, result);
   if (result.kept) {
     const pageState = site.pages[finding.pageUrl] ?? { score: 100, findings: [] };
     site.pages[finding.pageUrl] = {

@@ -98,6 +98,8 @@ function arrayOrEmpty(value) {
 }
 
 function normalizeNightSummary(raw) {
+  const attempts =
+    raw.attempts && typeof raw.attempts === "object" && !Array.isArray(raw.attempts) ? raw.attempts : {};
   return {
     ...raw,
     cycles: arrayOrEmpty(raw.cycles),
@@ -110,6 +112,7 @@ function normalizeNightSummary(raw) {
     regressions: arrayOrEmpty(raw.regressions),
     failedAudits: arrayOrEmpty(raw.failedAudits),
     needsHuman: arrayOrEmpty(raw.needsHuman),
+    attempts: { ...attempts },
     sites: raw.sites && typeof raw.sites === "object" && !Array.isArray(raw.sites) ? raw.sites : {},
     stats: {
       durationMs: 0,
@@ -143,6 +146,15 @@ export function saveNightSummary(runDir, night) {
   const filePath = nightSummaryPath(runDir);
   writeJsonAtomic(filePath, night, { baseDir: runDir });
   return filePath;
+}
+
+export function loadOrCreateNightSummary(runDir, runId = null) {
+  const existing = runDir ? loadNightSummary(runDir) : null;
+  if (existing) {
+    if (runId && !existing.runId) existing.runId = runId;
+    return existing;
+  }
+  return emptyNightSummary(runId);
 }
 
 function nightFingerprint(site, finding) {
@@ -184,7 +196,8 @@ function emptyNightSummary(runId) {
     skipped: [],
     regressions: [],
     failedAudits: [],
-    needsHuman: []
+    needsHuman: [],
+    attempts: {}
   };
 }
 
@@ -258,7 +271,9 @@ export function mergeCycleIntoNightSummary(existing, state, options = {}) {
     needsHuman: 0
   };
   const time = cycleFinishedAt;
-  const addFinding = (bucket, site, finding) => {
+  night.attempts =
+    night.attempts && typeof night.attempts === "object" && !Array.isArray(night.attempts) ? night.attempts : {};
+  const entryFor = (bucket, site, finding) => {
     const entry = {
       ...finding,
       site: finding.site ?? site.name,
@@ -269,8 +284,50 @@ export function mergeCycleIntoNightSummary(existing, state, options = {}) {
       fingerprint: nightFingerprint(site, finding)
     };
     if (bucket === "kept") entry.summary = finding.triageReason ?? finding.help ?? finding.reason ?? "";
+    if (Number.isInteger(finding.attempts) && finding.attempts > 0) entry.attempts = finding.attempts;
+    return entry;
+  };
+  const addFinding = (bucket, site, finding) => {
+    const entry = entryFor(bucket, site, finding);
     night[bucket].push(entry);
     counts[bucket] += 1;
+  };
+  const addUniqueFinding = (bucket, site, finding) => {
+    const entry = entryFor(bucket, site, finding);
+    const index = night[bucket].findIndex((item) => item.fingerprint === entry.fingerprint);
+    if (index === -1) {
+      entry.firstCycleNumber = cycleNumber;
+      entry.lastCycleNumber = cycleNumber;
+      night[bucket].push(entry);
+      counts[bucket] += 1;
+      return entry;
+    }
+    const existing = night[bucket][index];
+    const attempts = Math.max(existing.attempts ?? 1, entry.attempts ?? 1);
+    const merged = {
+      ...existing,
+      ...entry,
+      cycleNumber: existing.cycleNumber,
+      time: existing.time,
+      firstCycleNumber: existing.firstCycleNumber ?? existing.cycleNumber,
+      lastCycleNumber: cycleNumber,
+      lastTime: time,
+      attempts
+    };
+    night[bucket][index] = merged;
+    return merged;
+  };
+  const addGaveUpNeedsHuman = (site, finding) => {
+    const rawReason = finding.gaveUpReason ?? finding.reason ?? finding.triageReason ?? "unknown reason";
+    const reason = /^gave up after \d+ attempts?:/i.test(rawReason)
+      ? rawReason
+      : `gave up after ${finding.attempts ?? 2} attempts: ${rawReason}`;
+    addUniqueFinding("needsHuman", site, {
+      ...finding,
+      status: "needs-human",
+      reason,
+      triageReason: reason
+    });
   };
 
   for (const cycleSite of cycleData.sites) {
@@ -323,18 +380,18 @@ export function mergeCycleIntoNightSummary(existing, state, options = {}) {
       if (finding.status === "fixed") {
         addFinding(isAlreadyFixedFinding(finding) ? "alreadyFixed" : "kept", cycleSite, finding);
       } else if (finding.status === "rejected") {
-        addFinding("rejected", cycleSite, finding);
+        addUniqueFinding("rejected", cycleSite, finding);
+        if (finding.gaveUp) addGaveUpNeedsHuman(cycleSite, finding);
       } else if (finding.status === "blocked") {
-        addFinding("blocked", cycleSite, finding);
+        addUniqueFinding("blocked", cycleSite, finding);
+        if (finding.gaveUp) addGaveUpNeedsHuman(cycleSite, finding);
       } else if (finding.status === "deferred") {
         addFinding("deferred", cycleSite, finding);
       } else if (finding.status === "skipped") {
         addFinding("skipped", cycleSite, finding);
       } else if (finding.status === "needs-human") {
-        const fingerprint = nightFingerprint(cycleSite, finding);
-        if (!night.needsHuman.some((entry) => entry.fingerprint === fingerprint)) {
-          addFinding("needsHuman", cycleSite, finding);
-        }
+        if (finding.gaveUp) addGaveUpNeedsHuman(cycleSite, finding);
+        else addUniqueFinding("needsHuman", cycleSite, finding);
       }
     }
     for (const regression of cycleSite.findings ?? []) {
@@ -353,12 +410,42 @@ export function mergeCycleIntoNightSummary(existing, state, options = {}) {
   }
 
   for (const audit of cycleData.failedAudits ?? []) {
-    night.failedAudits.push({
+    const sameAudit = (entry) =>
+      entry.url === audit.url && (entry.siteSlug ?? entry.site) === (audit.siteSlug ?? audit.site);
+    const index = night.failedAudits.findIndex(sameAudit);
+    if (index === -1) {
+      night.failedAudits.push({
+        ...audit,
+        cycleNumber,
+        time,
+        firstCycleNumber: cycleNumber,
+        lastCycleNumber: cycleNumber,
+        lastTime: time,
+        attempts: 1
+      });
+      counts.failedAudits += 1;
+      continue;
+    }
+    const existing = night.failedAudits[index];
+    night.failedAudits[index] = {
+      ...existing,
       ...audit,
-      cycleNumber,
-      time
-    });
-    counts.failedAudits += 1;
+      cycleNumber: existing.cycleNumber,
+      time: existing.time,
+      firstCycleNumber: existing.firstCycleNumber ?? existing.cycleNumber,
+      lastCycleNumber: cycleNumber,
+      lastTime: time,
+      attempts: (existing.attempts ?? 1) + 1
+    };
+  }
+
+  for (const bucket of ["rejected", "blocked", "needsHuman"]) {
+    for (const entry of night[bucket]) {
+      const attemptState = night.attempts[entry.fingerprint];
+      if (attemptState && Number.isInteger(attemptState.attempts) && attemptState.attempts > (entry.attempts ?? 0)) {
+        entry.attempts = attemptState.attempts;
+      }
+    }
   }
 
   night.stats.steps += cycleData.stats.steps ?? 0;
@@ -508,6 +595,11 @@ function gradeLabel(grades) {
   return `${before} -> ${after}`;
 }
 
+function attemptsLabel(attempts) {
+  const count = Number.isInteger(attempts) && attempts > 0 ? attempts : 1;
+  return `${count} attempt${count === 1 ? "" : "s"}`;
+}
+
 function siteNotes(site) {
   const notes = [];
   if (site.error) notes.push(`Scan error: ${cleanErrorText(site.error)}`);
@@ -585,11 +677,12 @@ export function renderMarkdown(data) {
   lines.push("## Failed audits", "");
   lines.push(
     markdownTable(
-      ["Site", "Page", "Error"],
+      ["Site", "Page", "Error", "Attempts"],
       data.failedAudits.map((audit) => [
         audit.site,
         audit.url,
-        cleanErrorText(audit.error ?? "scan failed")
+        cleanErrorText(audit.error ?? "scan failed"),
+        attemptsLabel(audit.attempts)
       ])
     )
   );
@@ -620,24 +713,26 @@ export function renderMarkdown(data) {
   lines.push("## Fixes rejected", "");
   lines.push(
     markdownTable(
-      ["Site", "Page", "Rule", "Why"],
+      ["Site", "Page", "Rule", "Why", "Attempts"],
       data.rejected.map((finding) => [
         finding.site,
         finding.pageUrl,
         finding.rule,
-        cleanErrorText(finding.reason ?? "")
+        cleanErrorText(finding.reason ?? ""),
+        attemptsLabel(finding.attempts)
       ])
     )
   );
   lines.push("## Fixes blocked", "");
   lines.push(
     markdownTable(
-      ["Site", "Page", "Rule", "Why"],
+      ["Site", "Page", "Rule", "Why", "Attempts"],
       data.blocked.map((finding) => [
         finding.site,
         finding.pageUrl,
         finding.rule,
-        cleanErrorText(finding.reason ?? "")
+        cleanErrorText(finding.reason ?? ""),
+        attemptsLabel(finding.attempts)
       ])
     )
   );
@@ -732,31 +827,45 @@ export function renderHtml(data) {
       `<span class="score">${site.grades.after ?? "N/A"}</span>`,
     escapeHtml(siteNotes(site))
   ]);
-  const findingRows = (items, key) =>
+  const findingRows = (items, key, withAttempts = false) =>
     items.map((finding) => [
       escapeHtml(finding.site),
       escapeHtml(finding.pageUrl),
       escapeHtml(finding.rule),
-      escapeHtml(cleanErrorText(finding[key] ?? finding.summary ?? finding.reason ?? finding.help ?? ""))
+      escapeHtml(cleanErrorText(finding[key] ?? finding.summary ?? finding.reason ?? finding.help ?? "")),
+      ...(withAttempts ? [escapeHtml(attemptsLabel(finding.attempts))] : [])
     ]);
   const failedRows = data.failedAudits.map((audit) => [
     escapeHtml(audit.site),
     escapeHtml(audit.url),
-    escapeHtml(cleanErrorText(audit.error ?? "scan failed"))
+    escapeHtml(cleanErrorText(audit.error ?? "scan failed")),
+    escapeHtml(attemptsLabel(audit.attempts))
   ]);
+  const findingHeaders = ["Site", "Page", "Rule", "Detail"];
   const sections = [
-    ["Failed audits", failedRows, "No failed audits."],
-    ["Regressions", findingRows(data.regressions, "regressionDetail"), "No regressions detected."],
-    ["Fixes kept", findingRows(data.kept, "triageReason"), "No fixes were kept."],
-    ["Fixes rejected", findingRows(data.rejected, "reason"), "No fixes were rejected."],
-    ["Fixes blocked", findingRows(data.blocked, "reason"), "No fixes were blocked."]
+    [["Site", "Page", "Error", "Attempts"], "Failed audits", failedRows, "No failed audits."],
+    [findingHeaders, "Regressions", findingRows(data.regressions, "regressionDetail"), "No regressions detected."],
+    [findingHeaders, "Fixes kept", findingRows(data.kept, "triageReason"), "No fixes were kept."],
+    [
+      [...findingHeaders, "Attempts"],
+      "Fixes rejected",
+      findingRows(data.rejected, "reason", true),
+      "No fixes were rejected."
+    ],
+    [
+      [...findingHeaders, "Attempts"],
+      "Fixes blocked",
+      findingRows(data.blocked, "reason", true),
+      "No fixes were blocked."
+    ]
   ];
   if (data.skipped.length > 0) {
-    sections.push(["Skipped (dry run)", findingRows(data.skipped, "reason"), "No fixes skipped."]);
+    sections.push([findingHeaders, "Skipped (dry run)", findingRows(data.skipped, "reason"), "No fixes skipped."]);
   }
   const deferred = data.deferred ?? [];
   if (deferred.length > 0) {
     sections.push([
+      findingHeaders,
       "Deferred (Tirion budget reached)",
       findingRows(deferred, "reason"),
       "No fixes were deferred."
@@ -764,16 +873,22 @@ export function renderHtml(data) {
   }
   if ((data.alreadyFixed ?? []).length > 0) {
     sections.push([
+      findingHeaders,
       "Already fixed",
       findingRows(data.alreadyFixed, "triageReason"),
       "No fixes were already fixed."
     ]);
   }
-  sections.push(["Needs human", findingRows(data.needsHuman, "triageReason"), "Nothing needs human review."]);
+  sections.push([
+    findingHeaders,
+    "Needs human",
+    findingRows(data.needsHuman, "triageReason"),
+    "Nothing needs human review."
+  ]);
   const sectionHtml = sections
     .map(
-      ([title, rows, empty]) =>
-        `<section><h2>${escapeHtml(title)}</h2>${htmlTable(["Site", "Page", "Rule", "Detail"], rows, empty)}</section>`
+      ([headers, title, rows, empty]) =>
+        `<section><h2>${escapeHtml(title)}</h2>${htmlTable(headers, rows, empty)}</section>`
     )
     .join("\n");
   const timelineHtml =
