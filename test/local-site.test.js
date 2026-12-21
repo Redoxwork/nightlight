@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { localPathForPage, localUrlForPage, startStaticServer } from "../src/local-site.js";
+import { liveUrlForLocalPage, localPathForPage, localUrlForPage, startStaticServer } from "../src/local-site.js";
 
 test("localPathForPage maps site URLs into a served subdirectory", () => {
   const siteUrl = "https://redoxwork.github.io/nightlight/demo-site/";
@@ -17,6 +17,26 @@ test("localPathForPage maps site URLs into a served subdirectory", () => {
     "http://127.0.0.1:9999/"
   );
   assert.equal(localPathForPage("https://example.com/", "https://example.com/contact"), "/contact");
+});
+
+test("liveUrlForLocalPage maps local server paths back to live URLs", () => {
+  const siteUrl = "https://redoxwork.github.io/nightlight/demo-site/";
+  assert.equal(
+    liveUrlForLocalPage("http://127.0.0.1:9999", siteUrl, "http://127.0.0.1:9999/"),
+    siteUrl
+  );
+  assert.equal(
+    liveUrlForLocalPage(
+      "http://127.0.0.1:9999",
+      siteUrl,
+      "http://127.0.0.1:9999/about.html?x=1"
+    ),
+    "https://redoxwork.github.io/nightlight/demo-site/about.html?x=1"
+  );
+  assert.equal(
+    liveUrlForLocalPage("http://127.0.0.1:9999", siteUrl, "https://other.example/page"),
+    "https://other.example/page"
+  );
 });
 
 test("static server serves files, switches roots, handles HEAD and 404s", async () => {

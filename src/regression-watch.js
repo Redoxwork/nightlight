@@ -31,12 +31,14 @@ export function recordKeptFix(watch, site, finding, at = new Date().toISOString(
   const existing = watch.fixes.find((entry) => entry.key === key);
   if (existing) {
     existing.lastFixedAt = at;
+    if (site.branch) existing.branch = site.branch;
     return watch;
   }
   watch.fixes.push({
     key,
     siteSlug: site.slug,
     site: site.name,
+    branch: site.branch ?? null,
     pageUrl: finding.pageUrl,
     rule: finding.rule,
     source: finding.source ?? null,
@@ -50,7 +52,13 @@ export function recordKeptFix(watch, site, finding, at = new Date().toISOString(
 
 export function markRegressions(site, findings, watch) {
   const entries = new Map(
-    (watch.fixes ?? []).filter((entry) => entry.siteSlug === site.slug).map((entry) => [entry.key, entry])
+    (watch.fixes ?? [])
+      .filter(
+        (entry) =>
+          entry.siteSlug === site.slug &&
+          (entry.branch == null || site.branch == null || entry.branch === site.branch)
+      )
+      .map((entry) => [entry.key, entry])
   );
   let count = 0;
   for (const finding of findings) {

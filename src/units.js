@@ -1,8 +1,19 @@
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DEFAULT_TIRION_TIMEOUT_MS } from "./config.js";
 import { createFindingId, fingerprintFinding } from "./findings.js";
 import { applyFix, buildPullRequestDescription, buildPullRequestTitle } from "./fixer.js";
 import { gateFix, gateSubdirFix } from "./gatekeeper.js";
-import { ghCliExists, openPullRequest, pushBranch, targetDirFor } from "./git.js";
+import {
+  exportSubdirFromRef,
+  ghCliExists,
+  resolveExistingBranch,
+  openPullRequest,
+  pushBranch,
+  targetDirFor
+} from "./git.js";
+import { liveUrlForLocalPage, localUrlForPage, startStaticServer } from "./local-site.js";
 import { rememberRun } from "./memory.js";
 import { applyModelUsage } from "./model.js";
 import { loadRegressionWatch, markRegressions, recordKeptFix, saveRegressionWatch } from "./regression-watch.js";
@@ -77,10 +88,72 @@ function buildScannedPages(site, scan) {
   return { pages, findings };
 }
 
+function mapBranchFinding(site, finding, mapUrl) {
+  const pageUrl = mapUrl(finding.pageUrl);
+  const targetUrl = finding.targetUrl ? mapUrl(finding.targetUrl) : finding.targetUrl;
+  if (pageUrl === finding.pageUrl && targetUrl === finding.targetUrl) return finding;
+  const mapped = { ...finding, pageUrl };
+  if (finding.targetUrl !== undefined) mapped.targetUrl = targetUrl;
+  return { ...mapped, id: createFindingId(site.slug, mapped) };
+}
+
+function mapBranchScan(site, scan, serverUrl) {
+  const mapUrl = (url) => (typeof url === "string" ? liveUrlForLocalPage(serverUrl, site.url, url) : url);
+  return {
+    ...scan,
+    pages: (scan.pages ?? []).map((page) => ({
+      ...page,
+      url: mapUrl(page.url),
+      findings: (page.findings ?? []).map((finding) => mapBranchFinding(site, finding, mapUrl))
+    })),
+    failedPages: (scan.failedPages ?? []).map((page) => ({ ...page, url: mapUrl(page.url) }))
+  };
+}
+
+function branchAuditDir(context, site) {
+  if ((site.mode ?? "fix") !== "fix" || !site.subdir) return null;
+  const dir = targetDirFor(context.rootDir, site);
+  if (!existsSync(join(dir, ".git"))) return null;
+  const branch = resolveExistingBranch(dir, site.branch, `nightlight/${site.slug}-`);
+  if (!branch) return null;
+  site.branch = branch;
+  return dir;
+}
+
+async function scanSiteFor(context, site, dir) {
+  if (!dir) {
+    context.runLog.append({ agent: "scout", description: "audited live site" });
+    return context.auditor.scanSite(site);
+  }
+  const exportDir = mkdtempSync(join(tmpdir(), "nightlight-branch-audit-"));
+  let server = null;
+  try {
+    const exported = exportSubdirFromRef({
+      dir,
+      subdir: site.subdir,
+      destDir: exportDir,
+      ref: site.branch
+    });
+    if (!exported.ok) throw new Error(`branch audit export failed: ${exported.reason}`);
+    const basePath = new URL(site.url).pathname.replace(/\/+$/, "") || "/";
+    server = await startStaticServer({ root: exportDir, basePath });
+    const localSite = { ...site, url: localUrlForPage(server.url, site.url, site.url) };
+    context.runLog.append({
+      agent: "scout",
+      description: `audited fix branch ${site.branch} locally`
+    });
+    const scan = await context.auditor.scanSite(localSite);
+    return mapBranchScan(site, scan, server.url);
+  } finally {
+    if (server) await server.close();
+    rmSync(exportDir, { recursive: true, force: true });
+  }
+}
+
 async function runScout(context, site) {
   let scan;
   try {
-    scan = await context.auditor.scanSite(site);
+    scan = await scanSiteFor(context, site, branchAuditDir(context, site));
   } catch (err) {
     const pages = { [site.url]: failedPageState(err.message) };
     site.error = err.message;
@@ -91,6 +164,7 @@ async function runScout(context, site) {
       pages,
       findings: [],
       error: err.message,
+      branch: site.branch,
       summary: `scan failed for ${site.name}: ${err.message}`
     };
   }
@@ -105,6 +179,7 @@ async function runScout(context, site) {
     pages,
     findings,
     error: null,
+    branch: site.branch,
     summary: `scanned ${Object.keys(pages).length} page(s) on ${site.name}: ${findings.length} finding(s)${regressionNote}`
   };
 }

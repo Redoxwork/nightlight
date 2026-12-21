@@ -62,6 +62,7 @@ function applyScoutResult(site, result) {
   site.error = result.error ?? null;
   site.pages = result.pages ?? {};
   site.findings = result.findings ?? [];
+  if (result.branch) site.branch = result.branch;
   site.phase = "scanned";
 }
 

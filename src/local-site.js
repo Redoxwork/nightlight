@@ -36,6 +36,27 @@ export function localUrlForPage(serverUrl, siteUrl, pageUrl) {
   return `${serverUrl}${localPathForPage(siteUrl, pageUrl)}`;
 }
 
+export function liveUrlForLocalPage(serverUrl, siteUrl, pageUrl) {
+  let server;
+  let site;
+  let page;
+  try {
+    server = new URL(serverUrl);
+    site = new URL(siteUrl);
+    page = new URL(pageUrl);
+  } catch {
+    return pageUrl;
+  }
+  if (page.origin !== server.origin) return pageUrl;
+  const basePath = site.pathname.endsWith("/") ? site.pathname : `${site.pathname}/`;
+  const relative = page.pathname.replace(/^\/+/, "");
+  const live = new URL(site.href);
+  live.pathname = `${basePath}${relative}`.replace(/\/{2,}/g, "/");
+  live.search = page.search;
+  live.hash = "";
+  return live.href;
+}
+
 function stripBasePath(pathname, basePath) {
   if (!basePath || basePath === "/") return pathname;
   const prefix = basePath.replace(/\/+$/, "");

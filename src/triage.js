@@ -1,3 +1,5 @@
+import { fingerprintFinding } from "./findings.js";
+
 const SAFE_AXE_RULES = Object.freeze({
   "image-alt": "missing alt text",
   label: "missing form label",
@@ -52,6 +54,18 @@ export function triageFindings(findings) {
       triageReason: verdict.reason
     };
   });
+  classified.sort(compareFindings);
+  const queuedFingerprints = new Set();
+  for (const finding of classified) {
+    if (finding.status !== "queued") continue;
+    const fingerprint = fingerprintFinding(finding);
+    if (queuedFingerprints.has(fingerprint) && !finding.regression) {
+      finding.status = "needs-human";
+      finding.triageReason = "duplicate finding already queued in this run";
+      continue;
+    }
+    queuedFingerprints.add(fingerprint);
+  }
   classified.sort(compareFindings);
   let queuedIndex = 0;
   const queuedTotal = classified.filter((finding) => finding.status === "queued").length;

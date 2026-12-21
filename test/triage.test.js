@@ -74,3 +74,22 @@ test("triage ranks queued before needs-human, by severity, and numbers queued fi
   assert.equal(triaged.at(-1).status, "needs-human");
   assert.equal(triaged.at(-1).fixIndex, undefined);
 });
+
+test("triage queues a fingerprint once unless the repeat is a regression", () => {
+  const duplicate = axeFinding("image-alt", { id: "dup-second", selector: "img.hero" });
+  const unique = axeFinding("label", { id: "label-first", selector: "form input" });
+  const triaged = triageFindings([
+    axeFinding("image-alt", { id: "dup-first", selector: "img.hero" }),
+    duplicate,
+    unique,
+    axeFinding("image-alt", { id: "regression", selector: "img.hero", regression: true })
+  ]);
+  const queued = triaged.filter((finding) => finding.status === "queued");
+  assert.deepEqual(
+    queued.map((finding) => finding.id).sort(),
+    ["dup-first", "label-first", "regression"]
+  );
+  const deferred = triaged.find((finding) => finding.id === "dup-second");
+  assert.equal(deferred.status, "needs-human");
+  assert.match(deferred.triageReason, /duplicate/);
+});

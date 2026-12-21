@@ -47,6 +47,23 @@ function checkoutBranch(dir, branch, timeoutMs) {
   return git(dir, ["checkout", "-B", branch, base], { timeoutMs });
 }
 
+export function branchExists(dir, branch) {
+  return git(dir, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).ok;
+}
+
+export function resolveExistingBranch(dir, branch, prefix) {
+  if (branch && branchExists(dir, branch)) return branch;
+  if (!prefix) return null;
+  const listing = git(dir, ["branch", "--list", `${prefix}*`, "--format=%(refname:short)"]);
+  if (!listing.ok) return null;
+  const branches = listing.stdout
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .sort();
+  return branches.at(-1) ?? null;
+}
+
 export function cleanWorktree(dir, timeoutMs = 120_000) {
   const reset = git(dir, ["reset", "--hard", "HEAD"], { timeoutMs });
   if (!reset.ok) return reset;
@@ -115,14 +132,14 @@ export function changedPaths(dir) {
   return paths;
 }
 
-export function exportSubdirFromHead({ dir, subdir, destDir, timeoutMs = 120_000 }) {
-  const listing = git(dir, ["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", subdir], { timeoutMs });
+export function exportSubdirFromRef({ dir, subdir, destDir, ref = "HEAD", timeoutMs = 120_000 }) {
+  const listing = git(dir, ["ls-tree", "-r", "-z", "--name-only", ref, "--", subdir], { timeoutMs });
   if (!listing.ok) return { ok: false, reason: `git ls-tree failed: ${gitError(listing)}` };
   const prefix = `${subdir.replace(/\/+$/, "")}/`;
   const files = listing.stdout.split("\0").filter((file) => file.startsWith(prefix));
-  if (files.length === 0) return { ok: false, reason: `subdir "${subdir}" has no files at HEAD` };
+  if (files.length === 0) return { ok: false, reason: `subdir "${subdir}" has no files at ${ref}` };
   for (const file of files) {
-    const shown = spawnSync("git", ["show", `HEAD:${file}`], {
+    const shown = spawnSync("git", ["show", `${ref}:${file}`], {
       cwd: dir,
       timeout: timeoutMs,
       maxBuffer: 64 * 1024 * 1024,
@@ -138,6 +155,10 @@ export function exportSubdirFromHead({ dir, subdir, destDir, timeoutMs = 120_000
     writeFileSync(outPath, shown.stdout);
   }
   return { ok: true, reason: null };
+}
+
+export function exportSubdirFromHead(options) {
+  return exportSubdirFromRef({ ...options, ref: "HEAD" });
 }
 
 export function ghCliExists(env = process.env) {

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { loadConfig } from "./config.js";
+import { runNightlightLoop } from "./loop.js";
 import { RunLog } from "./run-log.js";
 import { runNightlight } from "./runner.js";
 
@@ -104,29 +105,11 @@ async function main() {
     printResult(await runNightlight(config));
     return;
   }
-  const deadline = Date.now() + config.hours * 3_600_000;
-  let sharedRunDir = null;
-  let sharedLogPath = null;
-  for (;;) {
-    const cycleOptions = sharedRunDir
-      ? { ...config, runId: undefined, runDir: sharedRunDir, logFilePath: sharedLogPath }
-      : config;
-    const result = await runNightlight(cycleOptions);
-    printResult(result);
-    if (!sharedRunDir) {
-      sharedRunDir = result.reportDir;
-      sharedLogPath = join(sharedRunDir, "run.log");
-    }
-    if (result.status === "paused" || result.alreadyComplete) return;
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) return;
-    const cycleMs = config.cycleMs ?? config.loopDelayMs;
-    await sleepWithHeartbeat(Math.min(cycleMs, remaining), {
-      intervalMs: config.heartbeatMs,
-      filePath: sharedLogPath
-    });
-    if (Date.now() >= deadline) return;
-  }
+  await runNightlightLoop({
+    config,
+    onResult: printResult,
+    sleep: sleepWithHeartbeat
+  });
 }
 
 main().catch((err) => {

@@ -1,0 +1,70 @@
+tirion: session sess_d08748de42a8ad76
+tool: shell, ls -la src test && cat package.json
+tool: read_slice
+tool: read_slice
+tool: read_slice
+tool: read_slice
+tool: read_slice
+tool: grep, loop|cycle|runId|alreadyComplete|resumed
+tool: read_slice
+tool: shell, ls -la docs docs/tirion-prompts 2>/dev/null; cat README.md | head -120; git log --oneline -10
+tool: read_slice
+tool: shell, sed -n '120,260p' README.md; printf '\n--- sites.json ---\n'; cat sites.json; printf '\n--- git status ---\n'; git status --short
+permission: shell, allowed once without asking
+tool: shell, find .github scripts -maxdepth 3 -type f -print -exec sed -n '1,220p' {} \; 2>/dev/null; printf '\n--- eslint ---\n'; cat eslint.config.js; printf '\n--- env ---\n'; cat .env.example
+permission: allowed once without asking
+warning: a pre-command floor stands down for this call: the recorded permission source decided, not the user, command find .github scripts -maxdepth 3 -type f -print -exec sed -n '1,220p' {} \; 2>/dev/null; printf '\n--- eslint ---\n'; cat eslint.config.js; printf '\n--- env ---\n'; cat .env.example, floor sensitive_path, authority a remembered permission allows access to every referenced file
+tirion: Access: Write access to the path was granted, and the command ran with it. Affected paths: /home/runner/work/nightlight/nightlight/.env.example.
+permission: shell, allowed once without asking
+tool: shell, cat eslint.config.js .env.example; find .github scripts -maxdepth 3 -type f -print
+permission: allowed once without asking
+warning: a pre-command floor stands down for this call: the recorded permission source decided, not the user, command cat eslint.config.js .env.example; find .github scripts -maxdepth 3 -type f -print, floor sensitive_path, authority a remembered permission allows access to every referenced file
+tirion: Access: Write access to the path was granted, and the command ran with it. Affected paths: /home/runner/work/nightlight/nightlight/.env.example.
+tool: task_output, 12
+tool: glob, .github/**/*
+tool: glob, scripts/*
+tool: read_slice, .github/workflows/night-shift.yml
+tool: read_slice, scripts/pull-the-plug.sh
+tool: read_slice, test/triage.test.js
+tool: read_slice, test/config.test.js
+tool: apply_patch, src/git.js
+tool: apply_patch, src/units.js
+tool: apply_patch, src/regression-watch.js
+tool: apply_patch, src/runner.js
+tool: apply_patch, src/loop.js
+tool: apply_patch, src/cli.js
+tool: shell, npm run lint && node --test test/triage.test.js test/regression-watch.test.js test/local-site.test.js test/gatekeeper.test.js test/subdir-gatekeeper.test.js test/runner.test.js test/runner-features.test.js test/crew.test.js
+tool: apply_patch, test/branch-audit.test.js
+tool: shell, node --test test/branch-audit.test.js
+tool: shell, node --test test/branch-audit.test.js, failed: exit 1
+tool: apply_patch, test/branch-audit.test.js
+tool: apply_patch, test/loop.test.js
+tool: shell, node --test test/branch-audit.test.js test/loop.test.js
+tool: apply_patch, src/git.js
+tool: apply_patch, src/units.js
+tool: apply_patch, test/triage.test.js
+tool: shell, npm run lint && npm run coverage
+tool: shell, git status --short && git diff --stat && git diff -- src/cli.js src/loop.js src/units.js src/runner.js src/git.js src/local-site.js src/regression-watch.js src/triage.js src/crew-state.js | sed -n '1,260p'
+tool: apply_patch, src/regression-watch.js
+tool: shell, npm run lint && npm run coverage
+Implemented both changes.
+
+**Loop audits of subdir fix branches**
+- For fix-mode sites with `subdir`, later cycles detect the existing branch in `.nightlight/targets/<site>`, export its subdir, serve it with `startStaticServer`, and audit locally instead of the live URL.
+- Local page and target URLs are mapped back to live URLs before reporting, and finding IDs are regenerated for mapped findings.
+- Kept-fix records now track their branch, and regressions only match fixes kept on the audited branch.
+- Triage queues each fingerprint at most once per run unless the finding is marked as a regression.
+- Each scout cycle logs `audited live site` or `audited fix branch nightlight/... locally`.
+- Added tests covering no repeated fixes across cycles and a reverted branch fix reported once as a regression.
+
+**Loop restart state**
+- Added `src/loop.js` with atomic `runs/<run-id>/loop.json` persistence for `cycleInProgress`, `cyclesCompleted`, and `keptFingerprints`.
+- Restarted `--loop --run-id` runs resume an interrupted cycle from its saved Omega state and log `resumed cycle N from step M`; completed loops log `night shift resumed after restart` and continue with cycle N+1 in the same run directory/log/report.
+- The `--hours` deadline is recalculated from each process start.
+- Added tests for killing during cycle 3 and resuming it, and restarting after a completed cycle into cycle N+1.
+
+Verification:
+- `npm run lint` passed.
+- `npm run coverage` passed: 83/83 tests, 95.29% statement coverage.
+- No commits created and nothing under `.github/` changed.
+tirion: completed in 4m 09s, 39 tool calls, 3 incomplete, 38 files, deepseek/deepseek-v4.1-flash-1214, 3,003,205 input and 60,459 output tokens, $0.09, session sess_d08748de42a8ad76

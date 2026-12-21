@@ -263,17 +263,28 @@ export async function runNightlight(options = {}) {
   const runDir = options.runDir ?? join(rootDir, "runs", runId);
   const loaded = await loadOrCreateState({ store, runId, options: runOptions, sitesPath, now });
   const state = loaded.state;
+  const runLog = new RunLog({ filePath: options.logFilePath ?? join(runDir, "run.log"), now });
   if (state.reportWritten) {
+    if (options.resumingCycle && options.cycleNumber) {
+      runLog.append({
+        agent: "system",
+        description: `resumed cycle ${options.cycleNumber} from step ${runLog.step}`
+      });
+    }
     return { status: "complete", runId, reportDir: runDir, alreadyComplete: true };
   }
-  const runLog = new RunLog({ filePath: options.logFilePath ?? join(runDir, "run.log"), now });
   state.status = "running";
   state.maxModelCalls = options.maxModelCalls ?? state.maxModelCalls;
   const resumed = loaded.resumed;
   if (resumed) {
+    const description = options.cycleNumber
+      ? `resumed cycle ${options.cycleNumber} from step ${runLog.step}`
+      : `resumed from step ${runLog.step} (run ${runId})`;
+    runLog.append({ agent: "system", description });
+  } else if (options.resumingCycle && options.cycleNumber) {
     runLog.append({
       agent: "system",
-      description: `resumed from step ${runLog.step} (run ${runId})`
+      description: `resumed cycle ${options.cycleNumber} from step ${runLog.step}`
     });
   }
   writeActiveRun(rootDir, runId, now().toISOString());
