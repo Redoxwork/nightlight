@@ -76,11 +76,19 @@ jobs:
       - name: Check providers and model
         if: inputs.mode == 'test'
         run: |
-          for c in "providers --help" "providers" "auth --help" "config --help" "doctor"; do
+          for c in "auth set --help" "providers list" "providers show ${TIRION_BUILD_PROVIDER_PROFILE}" "auth status"; do
             echo "===== tirion $c ====="
             # shellcheck disable=SC2086
-            tirion $c 2>&1 | head -150 || true
+            tirion $c 2>&1 | head -120 || true
           done
+          echo "===== schema: authentication ====="
+          tirion config schema 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin); print(json.dumps(d, indent=1)[:200])" || true
+          tirion config schema 2>/dev/null | grep -n -i -B2 -A12 '"authentication"' | head -120 || true
+          echo "===== try: auth set from stdin ====="
+          key_var="GEMINI_API_KEY"
+          [ "$TIRION_BUILD_PROVIDER_PROFILE" = "openrouter" ] && key_var="OPENROUTER_API_KEY"
+          printenv "$key_var" | tirion auth set "$TIRION_BUILD_PROVIDER_PROFILE" 2>&1 | head -20 || true
+          tirion auth status 2>&1 | head -20 || true
           echo "===== tiny prompt ====="
           tirion --mode ask --access workspace --prompt-permission-mode fail-on-ask \
             --timeout 120 --prompt "Reply with the single word OK." 2>&1 || true
