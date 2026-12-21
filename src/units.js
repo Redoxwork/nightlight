@@ -1,10 +1,11 @@
 import { DEFAULT_TIRION_TIMEOUT_MS } from "./config.js";
 import { createFindingId, fingerprintFinding } from "./findings.js";
-import { applyFix } from "./fixer.js";
-import { gateFix } from "./gatekeeper.js";
-import { pushBranch, targetDirFor } from "./git.js";
+import { applyFix, buildPullRequestDescription, buildPullRequestTitle } from "./fixer.js";
+import { gateFix, gateSubdirFix } from "./gatekeeper.js";
+import { ghCliExists, openPullRequest, pushBranch, targetDirFor } from "./git.js";
 import { rememberRun } from "./memory.js";
 import { applyModelUsage } from "./model.js";
+import { loadRegressionWatch, markRegressions, recordKeptFix, saveRegressionWatch } from "./regression-watch.js";
 import { buildReportData, buildSummaryPrompt, fallbackSummary, writeReports } from "./reporter.js";
 import { triageFindings } from "./triage.js";
 import { truncate } from "./util.js";
@@ -19,6 +20,10 @@ function tirionTimeoutFor(context) {
     context.options.tirionTimeoutMs ??
     numberOrFallback(context.env.TIRION_TIMEOUT_MS, DEFAULT_TIRION_TIMEOUT_MS)
   );
+}
+
+function mergedEnv(env = {}) {
+  return { ...process.env, ...env };
 }
 
 function countStatuses(findings) {
@@ -41,16 +46,23 @@ function requireFinding(site, meta) {
   return finding;
 }
 
+function failedPageState(error) {
+  return { score: null, initialScore: null, failed: true, error, findings: [] };
+}
+
 function buildScannedPages(site, scan) {
   const pages = {};
   const findings = [];
   for (const page of scan.pages ?? []) {
     const pageFindings = page.findings ?? [];
-    pages[page.url] = {
-      score: page.score,
-      initialScore: page.score,
-      findings: pageFindings.map(fingerprintFinding)
-    };
+    const failed = Boolean(page.failed || page.error);
+    pages[page.url] = failed
+      ? failedPageState(page.error ?? "scan failed")
+      : {
+          score: page.score,
+          initialScore: page.score,
+          findings: pageFindings.map(fingerprintFinding)
+        };
     for (const finding of pageFindings) {
       findings.push({
         ...finding,
@@ -58,6 +70,9 @@ function buildScannedPages(site, scan) {
         status: "new"
       });
     }
+  }
+  for (const failed of scan.failedPages ?? []) {
+    pages[failed.url] = failedPageState(failed.error ?? "scan failed");
   }
   return { pages, findings };
 }
@@ -67,24 +82,30 @@ async function runScout(context, site) {
   try {
     scan = await context.auditor.scanSite(site);
   } catch (err) {
+    const pages = { [site.url]: failedPageState(err.message) };
     site.error = err.message;
+    site.pages = pages;
+    site.findings = [];
     site.phase = "scanned";
     return {
-      pages: site.pages,
-      findings: site.findings,
+      pages,
+      findings: [],
       error: err.message,
       summary: `scan failed for ${site.name}: ${err.message}`
     };
   }
   const { pages, findings } = buildScannedPages(site, scan);
+  const watch = loadRegressionWatch(context.rootDir);
+  const regressionCount = markRegressions(site, findings, watch);
   site.pages = pages;
   site.findings = findings;
   site.phase = "scanned";
+  const regressionNote = regressionCount > 0 ? `; ${regressionCount} regression(s) detected` : "";
   return {
     pages,
     findings,
     error: null,
-    summary: `scanned ${Object.keys(pages).length} page(s) on ${site.name}: ${findings.length} finding(s)`
+    summary: `scanned ${Object.keys(pages).length} page(s) on ${site.name}: ${findings.length} finding(s)${regressionNote}`
   };
 }
 
@@ -110,6 +131,15 @@ async function triageNoteFor(context, site, queued, needsHuman) {
 
 async function runTriage(context, site) {
   site.findings = triageFindings(site.findings);
+  if ((site.mode ?? "fix") === "audit-only") {
+    for (const finding of site.findings) {
+      if (finding.status !== "queued") continue;
+      finding.status = "needs-human";
+      finding.triageReason = `audit-only site: ${finding.triageReason ?? "reported, never fixed"}`;
+      delete finding.fixIndex;
+      delete finding.fixTotal;
+    }
+  }
   const queued = site.findings.filter((finding) => finding.status === "queued").length;
   const needsHuman = site.findings.filter((finding) => finding.status === "needs-human").length;
   let modelUsage = null;
@@ -165,15 +195,51 @@ async function runFixerApply(context, meta, site, finding) {
   };
 }
 
+function openSitePullRequest(context, site, keptFindings, pushed) {
+  const fixMode = (site.mode ?? "fix") === "fix";
+  if (context.state.dryRun || !fixMode || !pushed || keptFindings.length === 0) {
+    return { prUrl: site.prUrl ?? null, prError: site.prError ?? null, summary: null };
+  }
+  const token = String(context.env?.GH_TOKEN ?? "").trim();
+  if (!token) return { prUrl: site.prUrl ?? null, prError: site.prError ?? null, summary: null };
+  const env = mergedEnv(context.env);
+  if (!ghCliExists(env)) {
+    return {
+      prUrl: site.prUrl ?? null,
+      prError: site.prError ?? null,
+      summary: `GH_TOKEN is set but gh CLI is missing; skipped pull request for ${site.name}`
+    };
+  }
+  const title = buildPullRequestTitle(site, keptFindings);
+  const body = buildPullRequestDescription(site, keptFindings);
+  const result = openPullRequest({
+    dir: targetDirFor(context.rootDir, site),
+    branch: site.branch,
+    title,
+    body,
+    env
+  });
+  if (!result.ok) {
+    return {
+      prUrl: site.prUrl ?? null,
+      prError: result.reason,
+      summary: `pull request failed for ${site.name}: ${result.reason}`
+    };
+  }
+  return {
+    prUrl: result.url,
+    prError: null,
+    summary: `opened pull request for ${site.name}${result.url ? `: ${result.url}` : ""}`
+  };
+}
+
 function runFixerFinalize(context, site) {
   let pushSummary = null;
   let pushed = site.pushed;
   let pushError = site.pushError;
-  if (
-    !context.state.dryRun &&
-    !site.pushed &&
-    site.findings.some((finding) => finding.status === "fixed")
-  ) {
+  const fixedFindings = site.findings.filter((finding) => finding.status === "fixed");
+  const fixMode = (site.mode ?? "fix") === "fix";
+  if (!context.state.dryRun && fixMode && !site.pushed && fixedFindings.length > 0) {
     const result = pushBranch(targetDirFor(context.rootDir, site), site.branch);
     pushed = result.ok;
     pushError = result.ok ? null : result.reason;
@@ -181,17 +247,21 @@ function runFixerFinalize(context, site) {
       ? `pushed branch ${site.branch} for ${site.name}`
       : `push failed for ${site.name}: ${result.reason}`;
   }
+  const pr = openSitePullRequest(context, site, fixedFindings, pushed);
   const hadQueued = site.findings.some((finding) => finding.fixIndex !== undefined);
   const counts = countStatuses(site.findings);
   const finished = hadQueued
     ? `finished ${site.name}: ${counts.fixed} kept, ${counts.rejected} rejected, ${counts.blocked} blocked, ${counts.skipped} skipped`
     : `no queued fixes for ${site.name}`;
   site.phase = "rechecked";
+  const parts = [pushSummary, pr.summary, finished].filter(Boolean);
   return {
     finalize: true,
     pushed,
     pushError,
-    summary: pushSummary ? `${pushSummary}; ${finished}` : finished
+    prUrl: pr.prUrl,
+    prError: pr.prError,
+    summary: parts.join("; ")
   };
 }
 
@@ -207,17 +277,31 @@ async function runGatekeeper(context, meta, site) {
   const pageState = site.pages[finding.pageUrl] ?? { score: 100, findings: [] };
   let outcome;
   try {
-    outcome = await gateFix({
-      finding,
-      pageState,
-      recheck: () => context.auditor.recheckPage(site, finding.pageUrl),
-      dir: targetDirFor(context.rootDir, site),
-      dryRun: context.state.dryRun
-    });
+    const dir = targetDirFor(context.rootDir, site);
+    if (site.subdir) {
+      outcome = await gateSubdirFix({
+        site,
+        finding,
+        dir,
+        dryRun: context.state.dryRun,
+        recheckPage: (url) => context.auditor.recheckPage(site, url)
+      });
+    } else {
+      outcome = await gateFix({
+        finding,
+        pageState,
+        recheck: () => context.auditor.recheckPage(site, finding.pageUrl),
+        dir,
+        dryRun: context.state.dryRun
+      });
+    }
   } catch (err) {
     outcome = { kept: false, reason: `gatekeeper error: ${err.message}` };
   }
   if (outcome.kept) {
+    const watch = loadRegressionWatch(context.rootDir);
+    recordKeptFix(watch, site, finding, context.now().toISOString());
+    saveRegressionWatch(context.rootDir, watch);
     return {
       findingId: finding.id,
       kept: true,
@@ -257,6 +341,13 @@ async function runReport(context, state) {
   state.finishedAt = context.now().toISOString();
   state.status = "complete";
   state.stepCount = context.runLog.step;
+  const watch = loadRegressionWatch(context.rootDir);
+  for (const site of Object.values(state.sites ?? {})) {
+    for (const finding of site.findings ?? []) {
+      if (finding.status === "fixed") recordKeptFix(watch, site, finding, context.now().toISOString());
+    }
+  }
+  saveRegressionWatch(context.rootDir, watch);
   const data = buildReportData(state, { now: context.now() });
   writeReports(context.runDir, data);
   const memoryResult = await rememberRun({ rootDir: context.rootDir, data });

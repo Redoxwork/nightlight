@@ -260,13 +260,13 @@ export async function runNightlight(options = {}) {
     explicitRunId: options.runId ?? null,
     now
   });
-  const runDir = join(rootDir, "runs", runId);
+  const runDir = options.runDir ?? join(rootDir, "runs", runId);
   const loaded = await loadOrCreateState({ store, runId, options: runOptions, sitesPath, now });
   const state = loaded.state;
   if (state.reportWritten) {
     return { status: "complete", runId, reportDir: runDir, alreadyComplete: true };
   }
-  const runLog = new RunLog({ filePath: join(runDir, "run.log"), now });
+  const runLog = new RunLog({ filePath: options.logFilePath ?? join(runDir, "run.log"), now });
   state.status = "running";
   state.maxModelCalls = options.maxModelCalls ?? state.maxModelCalls;
   const resumed = loaded.resumed;

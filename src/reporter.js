@@ -14,21 +14,38 @@ export function formatDuration(ms) {
   return `${seconds}s`;
 }
 
+function sitePageAudits(site) {
+  return Object.entries(site.pages ?? {}).map(([url, page]) => ({
+    site: site.name,
+    siteSlug: site.slug,
+    url,
+    score: page.failed ? null : page.score ?? null,
+    failed: Boolean(page.failed || page.error),
+    error: page.error ?? null
+  }));
+}
+
 export function buildReportData(state, { now = new Date() } = {}) {
   const finishedAt = state.finishedAt ?? now.toISOString();
   const startedAt = state.startedAt ?? state.createdAt ?? finishedAt;
   const durationMs = Math.max(0, Date.parse(finishedAt) - Date.parse(startedAt));
   const sites = Object.values(state.sites ?? {}).map((site) => {
     const findings = site.findings ?? [];
+    const pageAudits = sitePageAudits(site);
     return {
       name: site.name,
       slug: site.slug,
       url: site.url,
+      mode: site.mode ?? "fix",
+      subdir: site.subdir ?? null,
       error: site.error ?? null,
       pages: Object.keys(site.pages ?? {}).length,
       grades: gradeSite(site.pages ?? {}),
+      failedAudits: pageAudits.filter((page) => page.failed),
       findings,
-      pushError: site.pushError ?? null
+      pushError: site.pushError ?? null,
+      prUrl: site.prUrl ?? null,
+      prError: site.prError ?? null
     };
   });
   const allFindings = sites.flatMap((site) => site.findings);
@@ -49,6 +66,8 @@ export function buildReportData(state, { now = new Date() } = {}) {
       estimatedCostUsd: state.estimatedCostUsd ?? 0
     },
     sites,
+    failedAudits: sites.flatMap((site) => site.failedAudits),
+    regressions: allFindings.filter((finding) => finding.regression === true),
     kept: byStatus("fixed"),
     rejected: byStatus("rejected"),
     blocked: byStatus("blocked"),
@@ -60,8 +79,9 @@ export function buildReportData(state, { now = new Date() } = {}) {
 export function fallbackSummary(data) {
   return (
     `Audited ${data.sites.length} site(s): ${data.kept.length} fix(es) kept, ` +
-    `${data.rejected.length} rejected, ${data.blocked.length} blocked, and ` +
-    `${data.needsHuman.length} item(s) need human review.`
+    `${data.rejected.length} rejected, ${data.blocked.length} blocked, ` +
+    `${data.regressions.length} regression(s) and ${data.failedAudits.length} failed audit(s), ` +
+    `and ${data.needsHuman.length} item(s) need human review.`
   );
 }
 
@@ -78,6 +98,7 @@ export function buildSummaryPrompt(data) {
     `Never ask questions. Use plain text only. Sites: ${siteSummary}. ` +
     `Fixes kept: ${data.kept.length}. Fixes rejected: ${data.rejected.length}. ` +
     `Fixes blocked: ${data.blocked.length}. Needs human: ${data.needsHuman.length}. ` +
+    `Regressions: ${data.regressions.length}. Failed audits: ${data.failedAudits.length}. ` +
     `Duration: ${formatDuration(data.durationMs)}. Model calls: ${data.stats.modelCalls}.`
   );
 }
@@ -93,6 +114,15 @@ function gradeLabel(grades) {
   const before = grades.before === null ? "N/A" : `${grades.beforeGrade} (${grades.before})`;
   const after = grades.after === null ? "N/A" : `${grades.afterGrade} (${grades.after})`;
   return `${before} -> ${after}`;
+}
+
+function siteNotes(site) {
+  const notes = [];
+  if (site.error) notes.push(`Scan error: ${site.error}`);
+  if (site.pushError) notes.push(`Push warning: ${site.pushError}`);
+  if (site.prError) notes.push(`PR warning: ${site.prError}`);
+  if (site.prUrl) notes.push(`PR: ${site.prUrl}`);
+  return notes.join("; ");
 }
 
 function markdownTable(headers, rows) {
@@ -119,7 +149,26 @@ export function renderMarkdown(data) {
         site.name,
         site.pages,
         gradeLabel(site.grades),
-        site.error ? `Scan error: ${site.error}` : site.pushError ? `Push warning: ${site.pushError}` : ""
+        siteNotes(site)
+      ])
+    )
+  );
+  lines.push("## Failed audits", "");
+  lines.push(
+    markdownTable(
+      ["Site", "Page", "Error"],
+      data.failedAudits.map((audit) => [audit.site, audit.url, audit.error ?? "scan failed"])
+    )
+  );
+  lines.push("## Regressions", "");
+  lines.push(
+    markdownTable(
+      ["Site", "Page", "Rule", "Detail"],
+      data.regressions.map((finding) => [
+        finding.site,
+        finding.pageUrl,
+        finding.rule,
+        finding.regressionDetail ?? finding.triageReason ?? "previously fixed issue reappeared"
       ])
     )
   );
@@ -200,7 +249,7 @@ export function renderHtml(data) {
     `${htmlGrade(site.grades.beforeGrade)} <span class="score">${site.grades.before ?? "N/A"}</span> ` +
       `<span class="arrow">-&gt;</span> ${htmlGrade(site.grades.afterGrade)} ` +
       `<span class="score">${site.grades.after ?? "N/A"}</span>`,
-    escapeHtml(site.error ? `Scan error: ${site.error}` : site.pushError ? `Push warning: ${site.pushError}` : "")
+    escapeHtml(siteNotes(site))
   ]);
   const findingRows = (items, key) =>
     items.map((finding) => [
@@ -209,14 +258,21 @@ export function renderHtml(data) {
       escapeHtml(finding.rule),
       escapeHtml(finding[key] ?? finding.reason ?? finding.help ?? "")
     ]);
+  const failedRows = data.failedAudits.map((audit) => [
+    escapeHtml(audit.site),
+    escapeHtml(audit.url),
+    escapeHtml(audit.error ?? "scan failed")
+  ]);
   const sections = [
+    ["Failed audits", failedRows, "No failed audits."],
+    ["Regressions", findingRows(data.regressions, "regressionDetail"), "No regressions detected."],
     ["Fixes kept", findingRows(data.kept, "triageReason"), "No fixes were kept."],
     ["Fixes rejected", findingRows(data.rejected, "reason"), "No fixes were rejected."],
     ["Fixes blocked", findingRows(data.blocked, "reason"), "No fixes were blocked."],
     ["Needs human", findingRows(data.needsHuman, "triageReason"), "Nothing needs human review."]
   ];
   if (data.skipped.length > 0) {
-    sections.splice(3, 0, ["Skipped (dry run)", findingRows(data.skipped, "reason"), "No fixes skipped."]);
+    sections.splice(5, 0, ["Skipped (dry run)", findingRows(data.skipped, "reason"), "No fixes skipped."]);
   }
   const sectionHtml = sections
     .map(

@@ -1,0 +1,16 @@
+{
+  "sites": [
+    {
+      "name": "Crumb & Co demo",
+      "url": "https://redoxwork.github.io/nightlight/demo-site/",
+      "repo": "https://github.com/Redoxwork/nightlight.git",
+      "subdir": "demo-site",
+      "mode": "fix"
+    },
+    {
+      "name": "Redox portfolio",
+      "url": "https://redoxwork.github.io/",
+      "mode": "audit-only"
+    }
+  ]
+}

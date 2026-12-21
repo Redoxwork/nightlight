@@ -13,6 +13,26 @@ function assertHttpUrl(value, label) {
   }
 }
 
+const SITE_MODES = new Set(["fix", "audit-only"]);
+
+function parseMode(entry, index, name) {
+  const mode = String(entry?.mode ?? "fix").trim();
+  if (!SITE_MODES.has(mode)) {
+    throw new Error(`site ${index} (${name}): mode must be "fix" or "audit-only"`);
+  }
+  return mode;
+}
+
+function parseSubdir(entry, index, name) {
+  if (entry?.subdir === undefined || entry?.subdir === null) return null;
+  const raw = String(entry.subdir).trim().replace(/\\/g, "/").replace(/^\.\/+|\/+$/g, "");
+  if (!raw) throw new Error(`site ${index} (${name}): subdir must not be empty`);
+  if (raw.startsWith("/") || raw.split("/").includes("..") || raw === ".") {
+    throw new Error(`site ${index} (${name}): subdir must be a relative path inside the repo`);
+  }
+  return raw;
+}
+
 export function parseSites(input) {
   const raw = Array.isArray(input) ? input : input?.sites;
   if (!Array.isArray(raw) || raw.length === 0) {
@@ -28,8 +48,12 @@ export function parseSites(input) {
     if (seenSlugs.has(slug)) throw new Error(`site ${index}: duplicate site name "${name}"`);
     seenSlugs.add(slug);
     assertHttpUrl(url, `site ${index} (${name}) url`);
-    if (!repo) throw new Error(`site ${index} (${name}): repo is required`);
-    return { name, slug, url, repo };
+    const mode = parseMode(entry, index, name);
+    const subdir = parseSubdir(entry, index, name);
+    if (mode === "fix" && !repo) {
+      throw new Error(`site ${index} (${name}): repo is required`);
+    }
+    return { name, slug, url, repo: repo || null, mode, subdir };
   });
 }
 

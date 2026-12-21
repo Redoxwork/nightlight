@@ -3,7 +3,7 @@ import test from "node:test";
 import { auditPage, createBrowserAuditor } from "../src/scout.js";
 
 function fakeBrowser({ linksByUrl = {}, failUrls = new Set(), statusByUrl = {}, failLinkUrls = new Set() } = {}) {
-  const state = { visited: [], closedPages: 0, closedBrowsers: 0 };
+  const state = { visited: [], openedContexts: 0, closedContexts: 0, closedPages: 0, closedBrowsers: 0 };
   let currentUrl = null;
   const page = {
     async goto(url) {
@@ -21,9 +21,18 @@ function fakeBrowser({ linksByUrl = {}, failUrls = new Set(), statusByUrl = {}, 
       state.closedPages += 1;
     }
   };
-  const browser = {
+  const context = {
     async newPage() {
       return page;
+    },
+    async close() {
+      state.closedContexts += 1;
+    }
+  };
+  const browser = {
+    async newContext() {
+      state.openedContexts += 1;
+      return context;
     },
     async close() {
       state.closedBrowsers += 1;
@@ -58,7 +67,9 @@ test("scanner crawls same-origin pages up to maxPages and closes its page", asyn
   const result = await auditor.scanSite(site);
   assert.deepEqual(audited, ["https://example.com/", "https://example.com/about"]);
   assert.equal(result.pages.length, 2);
+  assert.equal(state.openedContexts, 1);
   assert.equal(state.closedPages, 1);
+  assert.equal(state.closedContexts, 1);
   await auditor.close();
   assert.equal(state.closedBrowsers, 1);
   await auditor.close();
@@ -91,6 +102,7 @@ test("scanner skips a broken child page but fails when the start page fails", as
   });
   await assert.rejects(() => failingAuditor.scanSite(site), /navigation failed/);
   assert.equal(failing.state.closedPages, 1);
+  assert.equal(failing.state.closedContexts, 1);
 });
 
 test("scanner skips HTTP error child pages and rejects a failing start page", async () => {
@@ -107,6 +119,9 @@ test("scanner skips HTTP error child pages and rejects a failing start page", as
   });
   const result = await auditor.scanSite(site);
   assert.equal(result.pages.length, 1);
+  assert.deepEqual(result.failedPages, [
+    { url: "https://example.com/missing", error: "page returned HTTP 404" }
+  ]);
 
   const badStart = fakeBrowser({ statusByUrl: { "https://example.com/": 500 } });
   const badAuditor = createBrowserAuditor({

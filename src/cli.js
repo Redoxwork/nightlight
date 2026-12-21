@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { loadConfig } from "./config.js";
+import { RunLog } from "./run-log.js";
 import { runNightlight } from "./runner.js";
 
 const envPath = resolve(process.cwd(), ".env");
@@ -28,8 +29,8 @@ Options:
   -h, --help        Show this help
 
 Environment: see .env.example (OMEGA_MODEL, GEMINI_API_KEY, OPENROUTER_API_KEY,
-MAX_MODEL_CALLS, HEARTBEAT_INTERVAL_MS, TIRION_BIN, TIRION_TIMEOUT_MS, LOOP_DELAY_MS,
-NIGHTLIGHT_SITES, NIGHTLIGHT_RUN_ID).
+MAX_MODEL_CALLS, HEARTBEAT_INTERVAL_MS, TIRION_BIN, TIRION_TIMEOUT_MS,
+NIGHTLIGHT_CYCLE_MINUTES, LOOP_DELAY_MS, NIGHTLIGHT_SITES, NIGHTLIGHT_RUN_ID, GH_TOKEN).
 `;
 
 function parseCliArgs(argv) {
@@ -60,6 +61,22 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function sleepWithHeartbeat(ms, { intervalMs, filePath, now }) {
+  if (ms <= 0) return;
+  if (!Number.isFinite(intervalMs) || intervalMs <= 0) {
+    await sleep(ms);
+    return;
+  }
+  const log = new RunLog({ filePath, now });
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    const wait = Math.min(intervalMs, deadline - Date.now());
+    await sleep(wait);
+    if (Date.now() >= deadline) break;
+    log.append({ agent: "system", description: "heartbeat: waiting for next cycle" });
+  }
+}
+
 function printResult(result) {
   if (result.status === "paused") {
     const where = result.paused?.at ?? "unknown step";
@@ -88,13 +105,26 @@ async function main() {
     return;
   }
   const deadline = Date.now() + config.hours * 3_600_000;
+  let sharedRunDir = null;
+  let sharedLogPath = null;
   for (;;) {
-    const result = await runNightlight(config);
+    const cycleOptions = sharedRunDir
+      ? { ...config, runId: undefined, runDir: sharedRunDir, logFilePath: sharedLogPath }
+      : config;
+    const result = await runNightlight(cycleOptions);
     printResult(result);
+    if (!sharedRunDir) {
+      sharedRunDir = result.reportDir;
+      sharedLogPath = join(sharedRunDir, "run.log");
+    }
     if (result.status === "paused" || result.alreadyComplete) return;
     const remaining = deadline - Date.now();
     if (remaining <= 0) return;
-    await sleep(Math.min(config.loopDelayMs, remaining));
+    const cycleMs = config.cycleMs ?? config.loopDelayMs;
+    await sleepWithHeartbeat(Math.min(cycleMs, remaining), {
+      intervalMs: config.heartbeatMs,
+      filePath: sharedLogPath
+    });
     if (Date.now() >= deadline) return;
   }
 }

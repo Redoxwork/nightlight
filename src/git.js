@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export function targetDirFor(rootDir, site) {
@@ -99,4 +99,68 @@ export function pushBranch(dir, branch, timeoutMs = 120_000) {
   const push = git(dir, ["push", "-u", "origin", branch], { timeoutMs });
   if (!push.ok) return { ok: false, reason: gitError(push) };
   return { ok: true, reason: null };
+}
+
+export function changedPaths(dir) {
+  const status = git(dir, ["status", "--porcelain"]);
+  if (!status.ok) return null;
+  const paths = [];
+  for (const line of status.stdout.split("\n")) {
+    if (line.trim().length === 0) continue;
+    let changed = line.slice(3).trim();
+    if (changed.includes(" -> ")) changed = changed.split(" -> ").pop().trim();
+    changed = changed.replace(/^"|"$/g, "");
+    if (changed) paths.push(changed);
+  }
+  return paths;
+}
+
+export function exportSubdirFromHead({ dir, subdir, destDir, timeoutMs = 120_000 }) {
+  const listing = git(dir, ["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", subdir], { timeoutMs });
+  if (!listing.ok) return { ok: false, reason: `git ls-tree failed: ${gitError(listing)}` };
+  const prefix = `${subdir.replace(/\/+$/, "")}/`;
+  const files = listing.stdout.split("\0").filter((file) => file.startsWith(prefix));
+  if (files.length === 0) return { ok: false, reason: `subdir "${subdir}" has no files at HEAD` };
+  for (const file of files) {
+    const shown = spawnSync("git", ["show", `HEAD:${file}`], {
+      cwd: dir,
+      timeout: timeoutMs,
+      maxBuffer: 64 * 1024 * 1024,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }
+    });
+    if (shown.error || shown.status !== 0) {
+      const reason = shown.error ? shown.error.message : `git show ${file} failed`;
+      return { ok: false, reason };
+    }
+    const relative = file.slice(prefix.length);
+    const outPath = join(destDir, ...relative.split("/"));
+    mkdirSync(dirname(outPath), { recursive: true });
+    writeFileSync(outPath, shown.stdout);
+  }
+  return { ok: true, reason: null };
+}
+
+export function ghCliExists(env = process.env) {
+  const result = spawnSync("gh", ["--version"], {
+    encoding: "utf8",
+    timeout: 10_000,
+    env
+  });
+  return !result.error && result.status === 0;
+}
+
+export function openPullRequest({ dir, branch, title, body, env = process.env, timeoutMs = 120_000 }) {
+  const result = spawnSync(
+    "gh",
+    ["pr", "create", "--head", branch, "--title", title, "--body", body],
+    { cwd: dir, encoding: "utf8", timeout: timeoutMs, env }
+  );
+  if (result.error) return { ok: false, reason: result.error.message, url: null };
+  if (result.status !== 0) {
+    const text = (result.stderr || result.stdout || `gh exited ${result.status}`).trim();
+    return { ok: false, reason: text.split("\n").slice(-3).join(" | "), url: null };
+  }
+  const lines = (result.stdout ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
+  const url = lines.at(-1) ?? null;
+  return { ok: true, reason: null, url };
 }

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { applyFix, buildFixBrief } from "../src/fixer.js";
+import { applyFix, buildFixBrief, buildPullRequestDescription, buildPullRequestTitle } from "../src/fixer.js";
 
 const site = { name: "Example", slug: "example-site", url: "https://example.com", repo: "https://example.com/site.git" };
 
@@ -30,6 +31,58 @@ test("buildFixBrief includes the finding detail and safety constraints", () => {
   });
   assert.match(linkBrief, /Broken URL: https:\/\/example\.com\/old/);
   assert.equal(linkBrief.includes("Element selector:"), false);
+
+  const subdirBrief = buildFixBrief(
+    { ...site, subdir: "demo-site" },
+    { rule: "image-alt", pageUrl: "https://example.com/nightlight/demo-site/" }
+  );
+  assert.match(subdirBrief, /Keep every change inside the "demo-site" directory/);
+});
+
+test("pull request helpers include the kept fix count, site name and fix list", () => {
+  const kept = [
+    { rule: "image-alt", pageUrl: "https://example.com/", triageReason: "missing alt text" },
+    { rule: "label", pageUrl: "https://example.com/contact" }
+  ];
+  const prSite = { ...site, name: "Crumb & Co demo", branch: "nightlight/crumb-co-demo-2026-12-21" };
+  assert.equal(buildPullRequestTitle(prSite, kept), "Nightlight: 2 accessibility fixes for Crumb & Co demo");
+  const body = buildPullRequestDescription(prSite, kept);
+  assert.match(body, /image-alt on https:\/\/example\.com\/: missing alt text/);
+  assert.match(body, /label on https:\/\/example\.com\/contact/);
+});
+
+test("applyFix blocks and reverts Tirion changes outside the configured subdir", async () => {
+  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-fixer-subdir-"));
+  try {
+    const workDir = join(rootDir, "work");
+    const remoteDir = join(rootDir, "remote.git");
+    spawnSync("git", ["init", "-b", "main", workDir], { encoding: "utf8" });
+    mkdirSync(join(workDir, "demo-site"), { recursive: true });
+    writeFileSync(join(workDir, "demo-site", "index.html"), '<img class="hero" src="hero.png">\n', "utf8");
+    spawnSync("git", ["add", "-A"], { cwd: workDir });
+    spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "init"], {
+      cwd: workDir
+    });
+    assert.equal(spawnSync("git", ["clone", "--bare", workDir, remoteDir], { cwd: rootDir }).status, 0);
+    const result = await applyFix({
+      rootDir,
+      site: { ...site, repo: remoteDir, subdir: "demo-site" },
+      finding: { rule: "image-alt", pageUrl: "https://example.com/nightlight/demo-site/", selector: "img.hero" },
+      branch: "nightlight/example-2026-12-21",
+      tirionBin: "tirion",
+      tirionTimeoutMs: 1000,
+      tirionRunner: async ({ targetDir }) => {
+        writeFileSync(join(targetDir, "outside.txt"), "changed", "utf8");
+        return { ok: true, exitCode: 0 };
+      }
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.status, "blocked");
+    assert.match(result.reason, /outside subdir/);
+    assert.equal(existsSync(join(rootDir, ".nightlight", "targets", "example-site", "outside.txt")), false);
+  } finally {
+    rmSync(rootDir, { recursive: true, force: true });
+  }
 });
 
 test("applyFix records a clone failure as blocked without running Tirion", async () => {

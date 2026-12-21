@@ -1,0 +1,112 @@
+tirion: session sess_7f6a51a45ecddc81
+tool: shell, find . -path ./node_modules -prune -o -path ./.git -prune -o -type f -print | sort && echo "---PACKAGE---" && cat package.json
+permission: shell, allowed once without asking
+tool: shell, cat README.md && echo "---ENV---" && cat .env.example && echo "---SITES EXAMPLE---" && cat sites.example.json && echo "---ESLINT---" && cat eslint.config.js
+permission: allowed once without asking
+warning: a pre-command floor stands down for this call: the recorded permission source decided, not the user, command cat README.md && echo "---ENV---" && cat .env.example && echo "---SITES EXAMPLE---" && cat sites.example.json && echo "---ESLINT---" && cat eslint.config.js, floor sensitive_path, authority a remembered permission allows access to every referenced file
+tirion: Access: Write access to the path was granted, and the command ran with it. Affected paths: /home/runner/work/nightlight/nightlight/.env.example.
+tool: read_slice
+tool: read_slice
+tool: read_slice
+tool: read_slice
+tool: read_slice
+tool: read_slice
+tool: read_slice
+tool: read_slice
+tool: read_slice
+tool: shell, ls -la && node --version && (which chromium chromium-browser google-chrome || true) && ls ~/.cache/ms-playwright 2>/dev/null || true && git status --short && git log --oneline -5
+tool: read_slice
+tool: shell, cat sonar-project.properties && echo '---' && ls -la .github/workflows && cat .github/workflows/tirion-build.yml | head -80
+tool: apply_patch, src/sites.js
+tool: apply_patch, src/config.js
+tool: apply_patch, src/scout.js
+tool: write_file, src/local-site.js
+tool: apply_patch, src/git.js
+tool: write_file, src/regression-watch.js
+tool: apply_patch, src/fixer.js
+tool: apply_patch, src/gatekeeper.js
+tool: apply_patch, src/units.js
+tool: read_slice, src/units.js
+tool: apply_patch, src/units.js
+tool: apply_patch, src/crew-state.js
+tool: apply_patch, src/runner.js
+tool: apply_patch, src/reporter.js
+tool: apply_patch, src/cli.js
+tool: write_file, sites.json
+tool: write_file, demo-site/index.html
+tool: write_file, demo-site/about.html
+tool: write_file, demo-site/contact.html
+tool: write_file, demo-site/styles.css
+tool: write_file, demo-site/logo.svg
+tool: write_file, demo-site/baker.svg
+tool: write_file, demo-site/KNOWN_ISSUES.md
+tool: write_file, test/fixtures/broken-site/index.html
+tool: write_file, test/fixtures/broken-site/logo.svg
+tool: write_file, test/scout.integration.test.js
+tool: shell, npm test
+tool: shell, npm test, failed: exit 1
+tool: apply_patch, test/scout.test.js
+tool: apply_patch, test/config.test.js
+tool: shell, npm test 2>&1 | tail -30
+tool: shell, node --input-type=module -e ' import { startStaticServer } from "./src/local-site.js"; import { createBrowserAuditor } from "./src/scout.js"; const server = await startStaticServer({ root: "demo-site" }); const auditor = createBrowserAuditor({ maxPages: 10 }); try { const site = { name: "Crumb & Co demo", slug: "crumb-co-demo", url: `${server.url}/`, repo: "x" }; const result = await auditor.scanSite(site); for (const p of result.pages) { console.log("PAGE", p.url.replace(server.url, ""), "score", p.score); for (const f of p.findings) console.log(" ", f.rule, "|", f.selector || f.targetUrl, "|", f.failureSummary?.slice(0,80)); } console.log("FAILED", result.failedPages); } finally { await auditor.close(); await server.close(); } '
+tool: apply_patch, demo-site/index.html
+tool: apply_patch, demo-site/KNOWN_ISSUES.md
+tool: write_file, test/local-site.test.js
+tool: write_file, test/regression-watch.test.js
+tool: write_file, test/subdir-gatekeeper.test.js
+tool: write_file, test/runner-features.test.js
+tool: shell, npm test 2>&1 | tail -80
+tool: apply_patch, test/regression-watch.test.js
+tool: read_slice, src/reporter.js
+tool: apply_patch, src/local-site.js
+tool: apply_patch, src/gatekeeper.js
+tool: apply_patch, src/reporter.js
+tool: apply_patch, test/config.test.js
+permission: apply_patch, allowed once without asking
+tool: apply_patch, .env.example
+tool: apply_patch, README.md
+tool: shell, npm run lint
+tool: shell, npm test > /tmp/nightlight-test.log 2>&1; status=$?; tail -50 /tmp/nightlight-test.log; exit $status
+tool: shell, node --input-type=module -e ' import { spawn } from "node:child_process"; import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path"; import { startStaticServer } from "./src/local-site.js"; const root = mkdtempSync(join(tmpdir(), "nightlight-loop-check-")); const server = await startStaticServer({ root: join(process.cwd(), "test/fixtures/broken-site") }); writeFileSync(join(root, "sites.json"), JSON.stringify({ sites: [{ name: "Fixture", url: `${server.url}/`, repo: "https://example.com/repo.git" }] })); const child = spawn(process.execPath, [join(process.cwd(), "src/cli.js"), "--dry-run", "--loop", "--hours", "0.001"], { cwd: root, env: { ...process.env, NIGHTLIGHT_CYCLE_MINUTES: "0.01", HEARTBEAT_ …[cut]
+tool: shell, npm run coverage > /tmp/nightlight-coverage.log 2>&1; status=$?; tail -70 /tmp/nightlight-coverage.log; exit $status
+tool: shell, git status --short && echo "---FILES---" && ls demo-site test/fixtures/broken-site && echo "---NO COMMITS CHECK---" && git log --oneline -3
+tool: shell, node --input-type=module -e ' import { startStaticServer } from "./src/local-site.js"; import { createBrowserAuditor } from "./src/scout.js"; const server = await startStaticServer({ root: "demo-site" }); const auditor = createBrowserAuditor({ maxPages: 10 }); try { const site = { name: "Crumb & Co demo", slug: "crumb-co-demo", url: `${server.url}/`, repo: "x" }; const result = await auditor.scanSite(site); const counts = {}; for (const p of result.pages) for (const f of p.findings) counts[f.rule] = (counts[f.rule] ?? 0) + 1; console.log("pages", result.pages.map(p => p.url.replace(server.url, "")), "findings", counts, "failed", result.failedPages); } finally { await auditor.close(); await server.close(); } '
+Implemented all requested work without editing `.github/` or creating commits.
+
+### What changed
+
+- **Scout fix (`src/scout.js`)**
+  - Every audit/recheck now uses `browser.newContext()` → `context.newPage()` and closes pages and contexts in `finally` blocks.
+  - Failed child pages and failed start-page scans are recorded as failed page audits (`score: null`, `failed: true`, `error`).
+  - Reports now include a **Failed audits** section so failures never appear as clean perfect pages.
+
+- **Real integration test**
+  - Added `test/scout.integration.test.js` and `test/fixtures/broken-site/`.
+  - Serves the fixture on a random local `node:http` port and runs the real Scout with real Chromium.
+  - Verifies `image-alt`, `label`, `html-has-lang`, `document-title`, and a broken internal link.
+  - Skips cleanly with `t.skip(...)` when Chromium is unavailable.
+
+- **Demo site**
+  - Added `demo-site/` with hand-written `index.html`, `about.html`, `contact.html`, `styles.css`, simple SVG illustrations, and `KNOWN_ISSUES.md`.
+  - Verified with real Scout: 3 `image-alt`, 1 `label`, 1 `html-has-lang`, 1 `document-title`, 1 `color-contrast`, and 1 `broken-internal-link`.
+
+- **Sites config**
+  - Added committed `sites.json` with **Crumb & Co demo** (`subdir: "demo-site"`, `mode: "fix"`) and **Redox portfolio** (`mode: "audit-only"`, no repo).
+  - `parseSites` supports/validates `subdir` and `mode`; audit-only findings are reported as needs-human and never fixed.
+  - Added local static server (`src/local-site.js`). For `subdir` sites, Gatekeeper serves the target `subdir` locally, audits the same page path, and compares against a local audit of unfixed `HEAD` files.
+  - Fixes are constrained to `subdir`, pushed on the branch, and when `GH_TOKEN` + `gh` exist, one PR per site is opened titled `Nightlight: <n> accessibility fixes for <site>` with kept fixes in the body.
+
+- **Long unattended runs**
+  - `NIGHTLIGHT_CYCLE_MINUTES` (default 20) controls loop sleep.
+  - Loop sleep writes heartbeat lines on the heartbeat interval, re-audits each cycle, and shares the same `run.log` across cycles.
+  - Added persistent regression watch (`.nightlight/regression-watch.json`) and a **Regressions** report section for previously kept fixes that reappear.
+
+### Verification
+
+- `npm run lint` — passed.
+- `npm test` — 77 passed.
+- `npm run coverage` — 77 passed, 96.08% line coverage.
+- Manually verified `--dry-run --loop` runs multiple cycles into one shared `run.log` with heartbeats.
+
+Assumption: added small SVG assets alongside the four required demo-site files so the planted missing-alt images remain otherwise valid.
+tirion: completed in 5m 33s, 66 tool calls, 1 running, 61 files, deepseek/deepseek-v4.1-flash-1214, 4,057,845 input and 96,283 output tokens, $0.13, session sess_7f6a51a45ecddc81

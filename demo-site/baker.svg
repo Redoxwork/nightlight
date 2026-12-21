@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 180" width="280" height="180" role="img" aria-label="Illustration of loaves on a baker's shelf">
+  <rect width="280" height="180" fill="#f4e9dd"/>
+  <rect y="128" width="280" height="8" fill="#8a4b24"/>
+  <ellipse cx="92" cy="106" rx="62" ry="24" fill="#c98a52"/>
+  <ellipse cx="192" cy="104" rx="48" ry="20" fill="#a96533"/>
+  <path d="M50 100l18 6M74 96l18 6M98 98l18 6M166 100l14 5M188 96l14 5" stroke="#fffaf5" stroke-width="3" stroke-linecap="round"/>
+</svg>

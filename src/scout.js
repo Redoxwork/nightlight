@@ -145,6 +145,7 @@ async function crawlSite(page, site, { maxPages, auditPageFn }) {
   const queue = [normalizePageUrl(site.url)];
   const seen = new Set();
   const pages = [];
+  const failedPages = [];
   while (queue.length > 0 && pages.length < maxPages) {
     const url = queue.shift();
     if (seen.has(url)) continue;
@@ -154,10 +155,12 @@ async function crawlSite(page, site, { maxPages, auditPageFn }) {
       response = await page.goto(url, { waitUntil: "networkidle", timeout: NAVIGATION_TIMEOUT_MS });
     } catch (err) {
       if (pages.length === 0) throw err;
+      failedPages.push({ url, error: err.message });
       continue;
     }
     if (response && response.status() >= 400) {
       if (pages.length === 0) throw new Error(`page ${url} returned HTTP ${response.status()}`);
+      failedPages.push({ url, error: `page returned HTTP ${response.status()}` });
       continue;
     }
     let audit;
@@ -165,6 +168,7 @@ async function crawlSite(page, site, { maxPages, auditPageFn }) {
       audit = await auditPageFn(page, url, { site, origin });
     } catch (err) {
       if (pages.length === 0) throw err;
+      failedPages.push({ url, error: err.message });
       continue;
     }
     pages.push(audit);
@@ -184,7 +188,7 @@ async function crawlSite(page, site, { maxPages, auditPageFn }) {
       }
     }
   }
-  return { pages };
+  return { pages, failedPages };
 }
 
 export function createBrowserAuditor({
@@ -199,11 +203,16 @@ export function createBrowserAuditor({
   };
   const withPage = async (work) => {
     const browser = await getBrowser();
-    const page = await browser.newPage();
+    const context = await browser.newContext();
     try {
-      return await work(page);
+      const page = await context.newPage();
+      try {
+        return await work(page);
+      } finally {
+        await page.close();
+      }
     } finally {
-      await page.close();
+      await context.close();
     }
   };
   return {
@@ -219,7 +228,7 @@ export function createBrowserAuditor({
         if (response && response.status() >= 400) {
           throw new Error(`page ${pageUrl} returned HTTP ${response.status()}`);
         }
-        return auditPageFn(page, pageUrl, { site, origin: new URL(site.url).origin });
+        return auditPageFn(page, pageUrl, { site, origin: new URL(pageUrl).origin });
       });
     },
     async close() {

@@ -24,8 +24,10 @@ function siteDefaults(site, createdAt) {
     pages: {},
     findings: [],
     triageNote: null,
-    pushError: null,
     pushed: false,
+    pushError: null,
+    prUrl: null,
+    prError: null,
     error: null
   };
 }
@@ -73,6 +75,8 @@ function applyFixerResult(site, result) {
   if (result.finalize) {
     site.pushed = Boolean(result.pushed);
     site.pushError = result.pushError ?? null;
+    site.prUrl = result.prUrl ?? site.prUrl ?? null;
+    site.prError = result.prError ?? null;
     site.phase = "rechecked";
     return;
   }
@@ -217,6 +221,7 @@ function nextSiteUnit(site) {
   if (site.phase === "pending") return scoutUnit(site);
   if (site.phase === "scanned") return triageUnit(site);
   if (site.phase !== "triaged" && site.phase !== "fixing") return null;
+  if (site.mode === "audit-only") return finalizeUnit(site);
   const awaiting = site.findings.find((finding) => finding.status === "awaiting-gate");
   if (awaiting) return gatekeeperUnit(site, awaiting);
   const queued = site.findings.find((finding) => finding.status === "queued");

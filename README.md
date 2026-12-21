@@ -7,10 +7,11 @@ Overnight Omega agent crew that audits live websites, fixes safe accessibility a
 Nightlight defines five agents as one Omega workflow (`src/crew.js`, `defineWorkflow`). Each agent is a named workflow step, and each unit of work is persisted by Omega durable runs, so a killed process resumes from the last completed step or queued fix.
 
 1. **Scout** (`src/scout.js`, `toolStep`)
-   - Reads `sites.json` (each site has `name`, `url` and `repo`).
+   - Reads `sites.json` (each site has `name`, `url`, optional `mode` `fix`/`audit-only`, optional `repo` for fix mode, and optional `subdir`).
    - Crawls the live site on the same origin, up to 20 pages.
+   - Opens every page from an explicit `browser.newContext()` and closes the context and page when done.
    - Runs axe-core checks through Playwright (`@axe-core/playwright`, Chromium) and checks links and images for broken responses.
-   - Writes findings with a score per page (`100` minus severity penalties) and hands them to Triage.
+   - Writes findings with a score per page (`100` minus severity penalties) and hands them to Triage. Failed pages are recorded as failed audits (never a clean perfect page).
 
 2. **Triage** (`src/triage.js`, `agentStep` for the short note)
    - Ranks findings: queued safe fixes first, then `needs-human`; within each group by severity, rule, page and id.
@@ -22,6 +23,7 @@ Nightlight defines five agents as one Omega workflow (`src/crew.js`, `defineWork
      - low colour contrast set in CSS (`color-contrast`)
      - broken internal links (`broken-internal-link` with `isInternal: true`)
    - Everything else (unknown axe rules, broken external links, broken images) is marked `needs-human` and is never touched.
+   - Sites with `"mode": "audit-only"` are never fixed: their findings are reported as needs-human.
    - Adds a short model note when a model is available; otherwise uses a deterministic fallback.
 
 3. **Fixer** (`src/fixer.js`, `src/tirion.js`, `src/git.js`, `toolStep`)
@@ -33,17 +35,20 @@ Nightlight defines five agents as one Omega workflow (`src/crew.js`, `defineWork
        --prompt-permission-mode allow-and-record --prompt <fix brief>
      ```
    - If Tirion is missing, exits non-zero, times out, or exits 0 without changing files, the finding is recorded as `blocked` with the reason; it is never faked.
+   - When a site has a `subdir`, the fix brief tells Tirion to stay inside it and changes outside that directory are reverted as blocked.
    - In `--dry-run` mode, Tirion, commits and pushes are skipped and queued findings are recorded as `skipped`.
    - After a site's fixes are settled, the Fixer pushes the kept branch (unless `--dry-run`); push failures are recorded in the report as a warning.
+   - When `GH_TOKEN` is set and the `gh` CLI exists, fix mode then opens one pull request per site titled `Nightlight: <n> accessibility fixes for <site>` with the kept fixes listed in the body. Without `GH_TOKEN` it only pushes the branch.
 
 4. **Gatekeeper** (`src/gatekeeper.js`, `toolStep`)
    - Re-checks the affected page with the same axe/link audit after each fixed finding.
+   - For sites with a `subdir`, it serves that subdir from the target checkout on a local `node:http` server and audits the same page path there, comparing against the same local audit of the unfixed files at `HEAD`.
    - Keeps the fix only when the target violation is gone and no new violations appeared. On a keep it commits the change in the target repo.
    - Otherwise it reverts the target worktree (`git reset --hard HEAD && git clean -fd`) and records the fix as `rejected` with the reason.
 
 5. **Reporter** (`src/reporter.js`, `agentStep` for the executive summary)
    - Writes `runs/<run-id>/MORNING_REPORT.md` and a styled `MORNING_REPORT.html`.
-   - Includes a grade per site before -> after (A >= 90, B >= 80, C >= 70, D >= 60, F below 60), every kept fix, every rejected or blocked fix with its reason, the needs-human list, dry-run skips, and run stats: duration, steps, model calls and estimated cost.
+   - Includes a grade per site before -> after (A >= 90, B >= 80, C >= 70, D >= 60, F below 60), failed audits, regressions (a fix kept earlier that breaks again), every kept fix, every rejected or blocked fix with its reason, the needs-human list, dry-run skips, and run stats: duration, steps, model calls and estimated cost.
    - Stores a short run summary in Omega memory (`.nightlight/memory.json`) when possible.
 
 ## Architecture
@@ -124,11 +129,22 @@ cp sites.example.json sites.json
     {
       "name": "Example Site",
       "url": "https://example.com",
-      "repo": "https://github.com/your-org/your-site.git"
+      "repo": "https://github.com/your-org/your-site.git",
+      "subdir": "site",
+      "mode": "fix"
+    },
+    {
+      "name": "Portfolio",
+      "url": "https://example.org/",
+      "mode": "audit-only"
     }
   ]
 }
 ```
+
+The committed `sites.json` contains two sites: `Crumb & Co demo` (fix mode, `subdir: "demo-site"`) and `Redox portfolio` (audit-only, no repo).
+
+The repository also includes `demo-site/`, a hand-written static bakery site with planted fixable issues documented in `demo-site/KNOWN_ISSUES.md`.
 
 ### Environment variables
 
@@ -139,7 +155,9 @@ Every variable is documented in `.env.example`:
 - `MAX_MODEL_CALLS` - per-run model-call budget. `0` disables model calls; when the limit is reached Nightlight pauses cleanly, records the paused durable unit and logs it. Raise the value and rerun to continue.
 - `HEARTBEAT_INTERVAL_MS` - heartbeat interval (default `300000`).
 - `TIRION_BIN`, `TIRION_TIMEOUT_MS` - Tirion executable and per-fix timeout.
-- `LOOP_DELAY_MS` - wait between cycles in `--loop` mode.
+- `NIGHTLIGHT_CYCLE_MINUTES` - minutes to sleep between cycles in `--loop` mode (default `20`).
+- `LOOP_DELAY_MS` - legacy wait between cycles in milliseconds when `NIGHTLIGHT_CYCLE_MINUTES` is unset.
+- `GH_TOKEN` - optional token; with the `gh` CLI, fix mode opens a pull request per site.
 - `NIGHTLIGHT_SITES`, `NIGHTLIGHT_RUN_ID` - optional defaults overridden by CLI flags.
 
 Agents never ask questions during a run; model prompts are explicitly one-shot and unattended.
@@ -154,6 +172,8 @@ npm start
 npm start -- --dry-run
 
 # Repeat full cycles until the hours limit (default 8 hours with --loop)
+# Each cycle re-audits for regressions, heartbeats every 5 minutes while sleeping,
+# and appends to the same runs/<run-id>/run.log.
 npm start -- --loop --hours 8
 
 # Resume or target a specific run
@@ -212,7 +232,9 @@ npm run coverage  # c8 -> coverage/lcov.info plus text summary
 npm run lint      # ESLint
 ```
 
-Unit tests cover triage rules, atomic file helpers, the JSONL log writer and heartbeats, report grading and rendering, model budget/usage handling, gatekeeper decisions, the Omega workflow definition and trace logging, crash/resume recovery of an in-flight fix, runner pause/resume plus fix/reject flows using fake auditors and local git repositories, and scout crawling with mocked Playwright/fetch dependencies.
+Unit tests cover triage rules, atomic file helpers, the JSONL log writer and heartbeats, report grading and rendering, model budget/usage handling, gatekeeper decisions, local subdir re-checks, pull request creation, regression watch, the Omega workflow definition and trace logging, crash/resume recovery of an in-flight fix, runner pause/resume plus fix/reject flows using fake auditors and local git repositories, and scout crawling with mocked Playwright/fetch dependencies.
+
+`test/scout.integration.test.js` serves `test/fixtures/broken-site/` on a local port and runs the real Scout with real Chromium to prove it finds `image-alt`, `label`, `html-has-lang`, `document-title` and a broken internal link. When Chromium is not installed that test is skipped cleanly with a reason.
 
 `sonar-project.properties` points SonarQube at `src`, `test` and `coverage/lcov.info`.
 

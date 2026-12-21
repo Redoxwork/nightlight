@@ -67,13 +67,17 @@ test("parseSites validates names, URLs, duplicates and repo", () => {
       name: "Example Site",
       slug: "example-site",
       url: "https://example.com",
-      repo: "https://github.com/example/site.git"
+      repo: "https://github.com/example/site.git",
+      mode: "fix",
+      subdir: null
     },
     {
       name: "Second",
       slug: "second",
       url: "http://example.org/path",
-      repo: "git@example.org:site.git"
+      repo: "git@example.org:site.git",
+      mode: "fix",
+      subdir: null
     }
   ]);
   assert.equal(parseSites([sites[0]])[0].slug, "example-site");
@@ -100,6 +104,65 @@ test("parseSites validates names, URLs, duplicates and repo", () => {
     () => parseSites([{ name: "NoRepo", url: "https://example.com" }]),
     /repo is required/
   );
+});
+
+test("parseSites supports subdir and audit-only mode", () => {
+  const sites = parseSites({
+    sites: [
+      {
+        name: "Crumb & Co demo",
+        url: "https://redoxwork.github.io/nightlight/demo-site/",
+        repo: "https://github.com/Redoxwork/nightlight.git",
+        subdir: "./demo-site/",
+        mode: "fix"
+      },
+      { name: "Redox portfolio", url: "https://redoxwork.github.io/", mode: "audit-only" }
+    ]
+  });
+  assert.equal(sites[0].subdir, "demo-site");
+  assert.equal(sites[0].mode, "fix");
+  assert.equal(sites[1].mode, "audit-only");
+  assert.equal(sites[1].repo, null);
+  assert.equal(sites[1].subdir, null);
+  assert.throws(
+    () => parseSites([{ name: "Bad", url: "https://example.com", mode: "unknown" }]),
+    /mode must be/
+  );
+  assert.throws(
+    () => parseSites([{ name: "Bad", url: "https://example.com", repo: "x", subdir: "../x" }]),
+    /relative path/
+  );
+  assert.throws(
+    () => parseSites([{ name: "Bad", url: "https://example.com", repo: "x", subdir: "" }]),
+    /subdir must not be empty/
+  );
+});
+
+test("loadConfig reads NIGHTLIGHT_CYCLE_MINUTES and defaults to 20 minutes", () => {
+  const defaults = loadConfig({ env: {}, args: {} });
+  assert.equal(defaults.cycleMinutes, 20);
+  assert.equal(defaults.cycleMs, 20 * 60_000);
+  assert.equal(defaults.loopDelayMs, 20 * 60_000);
+  const configured = loadConfig({ env: { NIGHTLIGHT_CYCLE_MINUTES: "2.5" }, args: {} });
+  assert.equal(configured.cycleMinutes, 2.5);
+  assert.equal(configured.cycleMs, 150_000);
+  assert.equal(configured.loopDelayMs, 150_000);
+  assert.throws(
+    () => loadConfig({ env: { NIGHTLIGHT_CYCLE_MINUTES: "-1" }, args: {} }),
+    /NIGHTLIGHT_CYCLE_MINUTES/
+  );
+});
+
+test("sites.json lists the demo fix site and the audit-only portfolio", () => {
+  const sites = loadSites(new URL("../sites.json", import.meta.url));
+  assert.equal(sites.length, 2);
+  assert.equal(sites[0].name, "Crumb & Co demo");
+  assert.equal(sites[0].subdir, "demo-site");
+  assert.equal(sites[0].mode, "fix");
+  assert.equal(sites[0].repo, "https://github.com/Redoxwork/nightlight.git");
+  assert.equal(sites[1].name, "Redox portfolio");
+  assert.equal(sites[1].mode, "audit-only");
+  assert.equal(sites[1].repo, null);
 });
 
 test("loadSites reads a JSON file and reports read errors", () => {
