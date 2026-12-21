@@ -14,9 +14,10 @@ Nightlight's unit tests pass, but a real dry run fails in the Scout: @axe-core/p
 
 4. Sites config
 - Add sites.json (committed) with two sites:
-  - "Crumb & Co demo": url https://redoxwork.github.io/nightlight/, repo https://github.com/Redoxwork/nightlight.git, subdir "demo-site", mode "fix".
+  - "Crumb & Co demo": url https://redoxwork.github.io/nightlight/demo-site/, repo https://github.com/Redoxwork/nightlight.git, subdir "demo-site", mode "fix".
   - "Redox portfolio": url https://redoxwork.github.io/, mode "audit-only" (no repo; findings go to the report and are never fixed).
 - Support the optional "subdir" (fixes stay inside it) and "mode" fields in the config loader, with tests.
+- Fixes live on a branch, not on the live site, so for sites with a "subdir" the Gatekeeper re-checks the fixed page by serving that subdir from the target checkout on a local node:http server and auditing the same page path there. Compare against the same local audit of the unfixed files.
 - In fix mode the Fixer pushes its branch to origin and, when GH_TOKEN is set and the gh CLI exists, opens one pull request per site titled "Nightlight: <n> accessibility fixes for <site>" with the kept fixes listed in the body. Without GH_TOKEN it only pushes the branch.
 
 5. Long unattended runs
