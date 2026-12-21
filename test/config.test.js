@@ -52,11 +52,14 @@ test("loadConfig reads model, budget, loop flags and env defaults", () => {
   );
 });
 
-test("loadConfig rejects invalid numeric settings", () => {
+test("loadConfig rejects invalid numeric settings and run ids", () => {
   assert.throws(() => loadConfig({ env: { MAX_MODEL_CALLS: "-1" }, args: {} }), /MAX_MODEL_CALLS/);
   assert.throws(() => loadConfig({ env: { MAX_TIRION_CALLS: "-1" }, args: {} }), /MAX_TIRION_CALLS/);
   assert.throws(() => loadConfig({ env: { TIRION_TIMEOUT_MS: "0" }, args: {} }), /TIRION_TIMEOUT_MS/);
   assert.throws(() => loadConfig({ env: {}, args: { hours: "0" } }), /--hours/);
+  assert.throws(() => loadConfig({ env: { NIGHTLIGHT_RUN_ID: "../escape" }, args: {} }), /invalid run id/);
+  assert.throws(() => loadConfig({ env: {}, args: { runId: "bad/id" } }), /invalid run id/);
+  assert.throws(() => loadConfig({ env: {}, args: { runId: ".hidden" } }), /invalid run id/);
 });
 
 test("parseSites validates names, URLs, duplicates and repo", () => {
@@ -125,6 +128,12 @@ test("parseSites supports subdir and audit-only mode", () => {
   });
   assert.equal(sites[0].subdir, "demo-site");
   assert.equal(sites[0].mode, "fix");
+  const normalizedSubdirs = parseSites([
+    { name: "Slashy", url: "https://example.com", repo: "x", subdir: ".//demo-site//" },
+    { name: "Backslash", url: "https://example.com", repo: "x", subdir: "demo\\site\\" }
+  ]);
+  assert.equal(normalizedSubdirs[0].subdir, "demo-site");
+  assert.equal(normalizedSubdirs[1].subdir, "demo/site");
   assert.equal(sites[1].mode, "audit-only");
   assert.equal(sites[1].repo, null);
   assert.equal(sites[1].subdir, null);
@@ -180,6 +189,7 @@ test("loadSites reads a JSON file and reports read errors", () => {
     );
     assert.equal(loadSites(filePath)[0].slug, "example");
     assert.throws(() => loadSites(join(dir, "missing.json")), /could not read sites config/);
+    assert.throws(() => loadSites(dir), /not a regular file/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

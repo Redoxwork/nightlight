@@ -1,7 +1,11 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
-import { join } from "node:path";
 import { RunLog } from "./run-log.js";
+import {
+  existsWithin,
+  readTextFileWithin,
+  removeFileWithin,
+  resolveRunPath
+} from "./safe-path.js";
 import { writeJsonAtomic } from "./store.js";
 
 export const DEFAULT_LOCK_HEARTBEAT_MS = 30_000;
@@ -20,12 +24,12 @@ export class AlreadyRunningError extends Error {
 }
 
 export function lockPathFor(rootDir, runId) {
-  return join(rootDir, "runs", runId, "lock.json");
+  return resolveRunPath(rootDir, runId, "lock.json");
 }
 
-function readLockFile(filePath) {
+function readLockFile(filePath, baseDir) {
   try {
-    const parsed = JSON.parse(readFileSync(filePath, "utf8"));
+    const parsed = JSON.parse(readTextFileWithin(baseDir, filePath, "run lock path"));
     return parsed && typeof parsed === "object" ? parsed : null;
   } catch {
     return null;
@@ -76,12 +80,12 @@ export function acquireRunLock({
 }) {
   const filePath = lockPathFor(rootDir, runId);
   const nowMs = now().getTime();
-  const existing = existsSync(filePath) ? readLockFile(filePath) : null;
-  if (existing || existsSync(filePath)) {
+  const existing = existsWithin(rootDir, filePath, "run lock path") ? readLockFile(filePath, rootDir) : null;
+  if (existing || existsWithin(rootDir, filePath, "run lock path")) {
     if (!lockIsStale(existing, { nowMs, staleMs, currentHost: hostname })) {
       throw new AlreadyRunningError({ runId, pid: existing?.pid, hostname: existing?.hostname });
     }
-    const log = new RunLog({ filePath: join(rootDir, "runs", runId, "run.log"), now });
+    const log = new RunLog({ filePath: resolveRunPath(rootDir, runId, "run.log"), baseDir: rootDir, now });
     log.append({
       agent: "system",
       description: `took over stale lock from pid ${existing?.pid ?? "unknown"}`
@@ -92,12 +96,12 @@ export function acquireRunLock({
     const at = now().toISOString();
     return { pid, hostname, heartbeatAt: at, updatedAt: at, heartbeat: at, startedAt };
   };
-  writeJsonAtomic(filePath, lockState());
+  writeJsonAtomic(filePath, lockState(), { baseDir: rootDir });
   let timer = null;
   if (Number.isFinite(heartbeatMs) && heartbeatMs > 0) {
     timer = setInterval(() => {
       try {
-        writeJsonAtomic(filePath, lockState());
+        writeJsonAtomic(filePath, lockState(), { baseDir: rootDir });
       } catch {
         // The run directory or lock is temporarily unavailable; keep the crew running.
       }
@@ -113,9 +117,9 @@ export function acquireRunLock({
       timer = null;
     }
     try {
-      const current = readLockFile(filePath);
+      const current = readLockFile(filePath, rootDir);
       if (!current || (current.pid === pid && current.hostname === hostname)) {
-        rmSync(filePath, { force: true });
+        removeFileWithin(rootDir, filePath, "run lock path");
       }
     } catch {
       // The lock is already gone.

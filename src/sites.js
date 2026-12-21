@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { slugify } from "./util.js";
+import { readRegularFile } from "./safe-path.js";
+import { slugify, stripTrailingSlashes } from "./util.js";
 
 function assertHttpUrl(value, label) {
   let parsed;
@@ -23,9 +23,19 @@ function parseMode(entry, index, name) {
   return mode;
 }
 
+function normalizeSubdirPath(value) {
+  let normalized = value.split("\\").join("/");
+  if (normalized.startsWith(".")) {
+    let index = 1;
+    while (normalized[index] === "/") index += 1;
+    if (index > 1) normalized = normalized.slice(index);
+  }
+  return stripTrailingSlashes(normalized);
+}
+
 function parseSubdir(entry, index, name) {
   if (entry?.subdir === undefined || entry?.subdir === null) return null;
-  const raw = String(entry.subdir).trim().replace(/\\/g, "/").replace(/^\.\/+|\/+$/g, "");
+  const raw = normalizeSubdirPath(String(entry.subdir).trim());
   if (!raw) throw new Error(`site ${index} (${name}): subdir must not be empty`);
   if (raw.startsWith("/") || raw.split("/").includes("..") || raw === ".") {
     throw new Error(`site ${index} (${name}): subdir must be a relative path inside the repo`);
@@ -60,7 +70,7 @@ export function parseSites(input) {
 export function loadSites(filePath) {
   let raw;
   try {
-    raw = JSON.parse(readFileSync(filePath, "utf8"));
+    raw = JSON.parse(readRegularFile(filePath, "sites config"));
   } catch (err) {
     throw new Error(`could not read sites config ${filePath}: ${err.message}`, { cause: err });
   }

@@ -1,21 +1,40 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
+import {
+  appendTextFileWithin,
+  ensureDirWithin,
+  existsWithin,
+  readTextFileWithin,
+  resolveWithin
+} from "./safe-path.js";
 import { cleanErrorText } from "./util.js";
 
 const HEARTBEAT_AGENT = "system";
 
+function resolveLogPath(filePath, baseDir) {
+  if (baseDir === null || baseDir === undefined) {
+    const absoluteFilePath = resolve(filePath);
+    return { baseDir: dirname(absoluteFilePath), filePath: absoluteFilePath };
+  }
+  const absolutePath = isAbsolute(filePath) ? resolve(filePath) : resolve(baseDir, filePath);
+  return { baseDir, filePath: absolutePath };
+}
+
 export class RunLog {
-  constructor({ filePath, step, now = () => new Date() }) {
-    this.filePath = filePath;
+  constructor({ filePath, step, now = () => new Date(), baseDir = null, rootDir = null }) {
+    const resolvedLog = resolveLogPath(filePath, baseDir ?? rootDir);
+    this.baseDir = resolvedLog.baseDir;
+    this.filePath = resolveWithin(this.baseDir, resolvedLog.filePath, "run log path");
     this.now = now;
-    this.step = step ?? RunLog.lastStep(filePath);
+    this.step = step ?? RunLog.lastStep(this.filePath, this.baseDir);
     this.heartbeatTimer = null;
-    mkdirSync(dirname(filePath), { recursive: true });
+    ensureDirWithin(this.baseDir, dirname(this.filePath), "run log directory");
   }
 
-  static lastStep(filePath) {
-    if (!existsSync(filePath)) return 0;
-    const lines = readFileSync(filePath, "utf8").split("\n").filter(Boolean);
+  static lastStep(filePath, baseDir = null) {
+    const resolvedLog = resolveLogPath(filePath, baseDir);
+    const safeFilePath = resolveWithin(resolvedLog.baseDir, resolvedLog.filePath, "run log path");
+    if (!existsWithin(resolvedLog.baseDir, safeFilePath, "run log path")) return 0;
+    const lines = readTextFileWithin(resolvedLog.baseDir, safeFilePath, "run log path").split("\n").filter(Boolean);
     let lastStep = 0;
     for (const line of lines) {
       try {
@@ -38,7 +57,7 @@ export class RunLog {
       agent,
       description: cleanErrorText(description, 200)
     };
-    appendFileSync(this.filePath, `${JSON.stringify(entry)}\n`, "utf8");
+    appendTextFileWithin(this.baseDir, this.filePath, `${JSON.stringify(entry)}\n`, "run log path");
     return entry;
   }
 

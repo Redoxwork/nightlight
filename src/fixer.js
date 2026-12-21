@@ -1,5 +1,6 @@
 import { changedPaths, cleanWorktree, hasWorkingChanges, prepareTargetRepo } from "./git.js";
 import { runTirion } from "./tirion.js";
+import { stripTrailingSlashes } from "./util.js";
 
 export function buildFixBrief(site, finding) {
   const subdirRule = site.subdir
@@ -43,7 +44,7 @@ export function buildPullRequestDescription(site, keptFindings) {
 function changesOutsideSubdir(dir, subdir) {
   const paths = changedPaths(dir);
   if (!paths) return { ok: false, reason: "could not read git status" };
-  const prefix = `${subdir.replace(/\/+$/, "")}/`;
+  const prefix = `${stripTrailingSlashes(subdir)}/`;
   const outside = paths.filter((file) => file !== subdir && !file.startsWith(prefix));
   if (outside.length > 0) {
     return { ok: false, reason: `Tirion changed files outside subdir "${subdir}": ${outside.join(", ")}` };

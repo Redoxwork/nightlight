@@ -1,6 +1,58 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import {
+  accessSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { stripTrailingSlashes } from "./util.js";
+
+const EXECUTABLE_DIRS = ["/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"];
+const executableCache = new Map();
+
+function isExecutableFile(candidate) {
+  try {
+    if (!statSync(candidate).isFile()) return false;
+    accessSync(candidate, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveExecutable(name, override) {
+  const key = `${name}\0${override ?? ""}`;
+  if (executableCache.has(key)) return executableCache.get(key);
+  let resolvedPath = null;
+  const trimmed = typeof override === "string" ? override.trim() : "";
+  if (trimmed) {
+    const candidate = resolve(trimmed);
+    resolvedPath = isExecutableFile(candidate) ? candidate : null;
+  } else {
+    const directories = [...EXECUTABLE_DIRS, dirname(process.execPath)];
+    for (const directory of directories) {
+      const candidate = resolve(directory, name);
+      if (isExecutableFile(candidate)) {
+        resolvedPath = candidate;
+        break;
+      }
+    }
+  }
+  executableCache.set(key, resolvedPath);
+  return resolvedPath;
+}
+
+export function resolveGitExecutable(env = process.env) {
+  return resolveExecutable("git", env?.GIT_BIN);
+}
+
+export function resolveGhExecutable(env = process.env) {
+  return resolveExecutable("gh", env?.GH_BIN);
+}
 
 export function targetDirFor(rootDir, site) {
   return join(rootDir, ".nightlight", "targets", site.slug);
@@ -11,7 +63,12 @@ export function branchNameFor(site, date) {
 }
 
 export function git(cwd, args, { timeoutMs = 120_000 } = {}) {
-  const result = spawnSync("git", args, {
+  const executable = resolveGitExecutable();
+  if (!executable) {
+    const error = new Error("git executable not found in fixed directories");
+    return { ok: false, status: null, stdout: "", stderr: error.message, error };
+  }
+  const result = spawnSync(executable, args, {
     ...(cwd ? { cwd } : {}),
     encoding: "utf8",
     timeout: timeoutMs,
@@ -64,7 +121,7 @@ export function resolveExistingBranch(dir, branch, prefix) {
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean)
-    .sort();
+    .sort((a, b) => a.localeCompare(b));
   return branches.at(-1) ?? null;
 }
 
@@ -130,7 +187,8 @@ export function changedPaths(dir) {
     if (line.trim().length === 0) continue;
     let changed = line.slice(3).trim();
     if (changed.includes(" -> ")) changed = changed.split(" -> ").pop().trim();
-    changed = changed.replace(/^"|"$/g, "");
+    if (changed.startsWith('"')) changed = changed.slice(1);
+    if (changed.endsWith('"')) changed = changed.slice(0, -1);
     if (changed) paths.push(changed);
   }
   return paths;
@@ -139,11 +197,13 @@ export function changedPaths(dir) {
 export function exportSubdirFromRef({ dir, subdir, destDir, ref = "HEAD", timeoutMs = 120_000 }) {
   const listing = git(dir, ["ls-tree", "-r", "-z", "--name-only", ref, "--", subdir], { timeoutMs });
   if (!listing.ok) return { ok: false, reason: `git ls-tree failed: ${gitError(listing)}` };
-  const prefix = `${subdir.replace(/\/+$/, "")}/`;
+  const executable = resolveGitExecutable();
+  if (!executable) return { ok: false, reason: "git executable not found in fixed directories" };
+  const prefix = `${stripTrailingSlashes(subdir)}/`;
   const files = listing.stdout.split("\0").filter((file) => file.startsWith(prefix));
   if (files.length === 0) return { ok: false, reason: `subdir "${subdir}" has no files at ${ref}` };
   for (const file of files) {
-    const shown = spawnSync("git", ["show", `${ref}:${file}`], {
+    const shown = spawnSync(executable, ["show", `${ref}:${file}`], {
       cwd: dir,
       timeout: timeoutMs,
       maxBuffer: 64 * 1024 * 1024,
@@ -166,7 +226,9 @@ export function exportSubdirFromHead(options) {
 }
 
 export function ghCliExists(env = process.env) {
-  const result = spawnSync("gh", ["--version"], {
+  const executable = resolveGhExecutable(env);
+  if (!executable) return false;
+  const result = spawnSync(executable, ["--version"], {
     encoding: "utf8",
     timeout: 10_000,
     env
@@ -175,8 +237,10 @@ export function ghCliExists(env = process.env) {
 }
 
 export function openPullRequest({ dir, branch, title, body, env = process.env, timeoutMs = 120_000 }) {
+  const executable = resolveGhExecutable(env);
+  if (!executable) return { ok: false, reason: "gh executable not found in fixed directories", url: null };
   const result = spawnSync(
-    "gh",
+    executable,
     ["pr", "create", "--head", branch, "--title", title, "--body", body],
     { cwd: dir, encoding: "utf8", timeout: timeoutMs, env }
   );

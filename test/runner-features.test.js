@@ -245,6 +245,7 @@ exit 1
       heartbeatMs: 0,
       env: {
         GH_TOKEN: "test-token",
+        GH_BIN: ghPath,
         GH_CAPTURE: capturePath,
         PATH: `${binDir}:${process.env.PATH ?? ""}`
       },

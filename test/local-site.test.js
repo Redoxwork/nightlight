@@ -37,6 +37,14 @@ test("liveUrlForLocalPage maps local server paths back to live URLs", () => {
     liveUrlForLocalPage("http://127.0.0.1:9999", siteUrl, "https://other.example/page"),
     "https://other.example/page"
   );
+  assert.equal(
+    liveUrlForLocalPage(
+      "http://127.0.0.1:9999",
+      "https://example.com/base/",
+      "http://127.0.0.1:9999/base//about.html"
+    ),
+    "https://example.com/base/about.html"
+  );
 });
 
 test("static server serves files, switches roots, handles HEAD and 404s", async () => {
@@ -61,6 +69,20 @@ test("static server serves files, switches roots, handles HEAD and 404s", async 
     await server.close();
     rmSync(first, { recursive: true, force: true });
     rmSync(second, { recursive: true, force: true });
+  }
+});
+
+test("static server strips trailing slashes from its base path", async () => {
+  const root = mkdtempSync(join(tmpdir(), "nightlight-site-base-"));
+  writeFileSync(join(root, "index.html"), "<h1>Base</h1>", "utf8");
+  const server = await startStaticServer({ root, basePath: "/base///" });
+  try {
+    const response = await fetch(`${server.url}/base/index.html`);
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), "<h1>Base</h1>");
+  } finally {
+    await server.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

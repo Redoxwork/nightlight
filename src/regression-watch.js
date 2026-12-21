@@ -19,7 +19,7 @@ export function loadRegressionWatch(rootDir) {
 }
 
 export function saveRegressionWatch(rootDir, watch) {
-  writeJsonAtomic(regressionWatchPath(rootDir), { fixes: watch.fixes ?? [] });
+  writeJsonAtomic(regressionWatchPath(rootDir), { fixes: watch.fixes ?? [] }, { baseDir: rootDir });
 }
 
 export function fixKeyFor(siteSlug, finding) {

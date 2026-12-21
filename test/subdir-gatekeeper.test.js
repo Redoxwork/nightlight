@@ -105,3 +105,35 @@ test("subdir gatekeeper maps live broken-link targets to the local server", asyn
     rmSync(rootDir, { recursive: true, force: true });
   }
 });
+
+test("subdir gatekeeper strips repeated trailing slashes from the site URL", async () => {
+  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-subdir-gate-slash-"));
+  try {
+    const dir = createSubdirRepo(rootDir, '<img class="hero" src="logo.svg">\n');
+    writeFileSync(
+      join(dir, "demo-site", "index.html"),
+      '<img class="hero" src="logo.svg" alt="Hero">\n',
+      "utf8"
+    );
+    const slashedSite = { ...site, url: "https://example.com/nightlight/demo-site///" };
+    const recheckPage = async (url) => {
+      const response = await fetch(url);
+      assert.equal(response.status, 200);
+      const html = await response.text();
+      const findings = html.includes('alt="Hero"')
+        ? []
+        : [{ source: "axe", rule: "image-alt", selector: "img.hero", pageUrl: url, impact: "critical" }];
+      return { url, score: findings.length ? 85 : 100, findings };
+    };
+    const outcome = await gateSubdirFix({
+      site: slashedSite,
+      finding: { id: "f1", source: "axe", rule: "image-alt", selector: "img.hero", pageUrl },
+      dir,
+      dryRun: false,
+      recheckPage
+    });
+    assert.equal(outcome.kept, true, outcome.reason);
+  } finally {
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});

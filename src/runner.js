@@ -29,6 +29,7 @@ import {
 import { RunLog } from "./run-log.js";
 import { acquireRunLock } from "./run-lock.js";
 import { loadRegressionWatch } from "./regression-watch.js";
+import { resolveRunPath } from "./safe-path.js";
 import { createBrowserAuditor } from "./scout.js";
 import { loadSites } from "./sites.js";
 import { writeJsonAtomic } from "./store.js";
@@ -58,12 +59,16 @@ function readActiveRun(rootDir) {
 }
 
 function writeActiveRun(rootDir, runId, sitesPath, startedAt, at) {
-  writeJsonAtomic(activePointerPath(rootDir), {
-    runId,
-    sitesPath,
-    startedAt,
-    updatedAt: at
-  });
+  writeJsonAtomic(
+    activePointerPath(rootDir),
+    {
+      runId,
+      sitesPath,
+      startedAt,
+      updatedAt: at
+    },
+    { baseDir: rootDir }
+  );
 }
 
 function clearActiveRun(rootDir) {
@@ -78,7 +83,7 @@ function createRunId(rootDir, now) {
   const base = now().toISOString().replace(/[:.]/g, "-");
   let runId = base;
   let suffix = 2;
-  while (existsSync(join(rootDir, "runs", runId))) {
+  while (existsSync(resolveRunPath(rootDir, runId))) {
     runId = `${base}-${suffix}`;
     suffix += 1;
   }
@@ -395,7 +400,8 @@ export async function runNightlight(options = {}) {
   const active = readActiveRun(rootDir);
   const sameSites = Boolean(active?.sitesPath && resolve(active.sitesPath) === sitesPath);
   let runId = options.runId ?? (sameSites ? active.runId : createRunId(rootDir, now));
-  let runDir = options.runDir ?? join(rootDir, "runs", runId);
+  const initialRunDir = resolveRunPath(rootDir, runId);
+  let runDir = options.runDir ?? initialRunDir;
   const lockOptions = {
     rootDir,
     now,
@@ -421,7 +427,7 @@ export async function runNightlight(options = {}) {
         lock.release();
         clearActiveRun(rootDir);
         runId = createRunId(rootDir, now);
-        runDir = options.runDir ?? join(rootDir, "runs", runId);
+        runDir = options.runDir ?? resolveRunPath(rootDir, runId);
         lock = acquireRunLock({ ...lockOptions, runId });
       }
     }
@@ -437,7 +443,11 @@ export async function runNightlight(options = {}) {
         keptKeys: loadRecoveredKeptKeys({ rootDir, loopState })
       };
     }
-    runLog = new RunLog({ filePath: options.logFilePath ?? join(runDir, "run.log"), now });
+    runLog = new RunLog({
+      filePath: options.logFilePath ?? join(runDir, "run.log"),
+      baseDir: rootDir,
+      now
+    });
     if (damaged) {
       runLog.append({
         agent: "system",

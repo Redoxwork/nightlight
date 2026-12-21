@@ -1,12 +1,23 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { resolve } from "node:path";
 import { loadRegressionWatch } from "./regression-watch.js";
 import { RunLog } from "./run-log.js";
 import { runNightlight } from "./runner.js";
+import {
+  existsWithin,
+  readTextFileWithin,
+  resolveRunPath,
+  resolveWithin
+} from "./safe-path.js";
 import { writeJsonAtomic } from "./store.js";
 
 export function loopStatePath(runDir) {
-  return join(runDir, "loop.json");
+  const base = resolve(runDir);
+  return resolveWithin(base, resolve(base, "loop.json"), "loop state path");
+}
+
+function loopLogPath(loopDir) {
+  const base = resolve(loopDir);
+  return resolveWithin(base, resolve(base, "run.log"), "run log path");
 }
 
 function emptyLoopState() {
@@ -23,7 +34,9 @@ function normalizeLoopState(raw) {
     state.cyclesCompleted = raw.cyclesCompleted;
   }
   if (Array.isArray(raw.keptFingerprints)) {
-    state.keptFingerprints = [...new Set(raw.keptFingerprints.filter((value) => typeof value === "string"))].sort();
+    state.keptFingerprints = [...new Set(raw.keptFingerprints.filter((value) => typeof value === "string"))].sort(
+      (a, b) => a.localeCompare(b)
+    );
   }
   const inProgress = raw.cycleInProgress;
   if (inProgress && typeof inProgress === "object") {
@@ -42,9 +55,9 @@ function normalizeLoopState(raw) {
 
 export function loadLoopState(runDir) {
   const filePath = loopStatePath(runDir);
-  if (!existsSync(filePath)) return emptyLoopState();
+  if (!existsWithin(runDir, filePath, "loop state path")) return emptyLoopState();
   try {
-    return normalizeLoopState(JSON.parse(readFileSync(filePath, "utf8")));
+    return normalizeLoopState(JSON.parse(readTextFileWithin(runDir, filePath, "loop state path")));
   } catch {
     return emptyLoopState();
   }
@@ -52,7 +65,7 @@ export function loadLoopState(runDir) {
 
 export function saveLoopState(runDir, state) {
   const normalized = normalizeLoopState(state);
-  writeJsonAtomic(loopStatePath(runDir), normalized);
+  writeJsonAtomic(loopStatePath(runDir), normalized, { baseDir: runDir });
   return normalized;
 }
 
@@ -66,11 +79,11 @@ function mergeKeptFingerprints(state, rootDir) {
   for (const entry of watch.fixes ?? []) {
     if (typeof entry.key === "string") keys.add(entry.key);
   }
-  state.keptFingerprints = [...keys].sort();
+  state.keptFingerprints = [...keys].sort((a, b) => a.localeCompare(b));
 }
 
 function appendLoopLog(loopDir, now, description) {
-  const log = new RunLog({ filePath: join(loopDir, "run.log"), now });
+  const log = new RunLog({ filePath: loopLogPath(loopDir), baseDir: loopDir, now });
   return log.append({ agent: "system", description });
 }
 
@@ -85,7 +98,7 @@ export async function runNightlightLoop({
   const loopStartedAt = now().toISOString();
   const deadline = Date.now() + config.hours * 3_600_000;
   let baseRunId = config.runId ?? null;
-  let loopDir = baseRunId ? join(rootDir, "runs", baseRunId) : null;
+  let loopDir = baseRunId ? resolveRunPath(rootDir, baseRunId) : null;
   let state = loopDir ? loadLoopState(loopDir) : emptyLoopState();
   if (loopDir && !state.startedAt) {
     state.startedAt = loopStartedAt;
@@ -128,7 +141,7 @@ export async function runNightlightLoop({
           ...config,
           runId: cycleId,
           runDir: loopDir,
-          logFilePath: join(loopDir, "run.log"),
+          logFilePath: loopLogPath(loopDir),
           cycleNumber,
           ...(resumingThisCycle ? { resumingCycle: true } : {})
         }
@@ -137,7 +150,7 @@ export async function runNightlightLoop({
     onResult(result);
 
     if (!loopDir) {
-      loopDir = result.reportDir ?? join(rootDir, "runs", result.runId);
+      loopDir = result.reportDir ?? resolveRunPath(rootDir, result.runId);
       baseRunId = result.runId ?? baseRunId;
       state = loadLoopState(loopDir);
       if (!state.startedAt) state.startedAt = loopStartedAt;
@@ -175,7 +188,7 @@ export async function runNightlightLoop({
     const cycleMs = Math.max(0, config.cycleMs ?? config.loopDelayMs ?? 0);
     await sleep(Math.min(cycleMs, remaining), {
       intervalMs: config.heartbeatMs,
-      filePath: join(loopDir, "run.log")
+      filePath: loopLogPath(loopDir)
     });
     if (Date.now() >= deadline) return result;
     nextCycleNumber = state.cyclesCompleted + 1;

@@ -19,7 +19,7 @@ import { applyModelUsage } from "./model.js";
 import { fixKeyFor, loadRegressionWatch, markRegressions, recordKeptFix, saveRegressionWatch } from "./regression-watch.js";
 import { buildReportData, buildSummaryPrompt, fallbackSummary, writeReports } from "./reporter.js";
 import { triageFindings } from "./triage.js";
-import { truncate } from "./util.js";
+import { stripTrailingSlashes, truncate } from "./util.js";
 
 function numberOrFallback(raw, fallback) {
   const value = Number(raw);
@@ -101,11 +101,15 @@ function mapBranchScan(site, scan, serverUrl) {
   };
 }
 
+export function siteBasePath(siteUrl) {
+  return stripTrailingSlashes(new URL(siteUrl).pathname) || "/";
+}
+
 async function recheckLocalTarget(context, site, pageUrl) {
   const dir = targetDirFor(context.rootDir, site);
   const root = site.subdir ? join(dir, site.subdir) : dir;
   if (!existsSync(root)) throw new Error(`local site copy not found at ${root}`);
-  const basePath = new URL(site.url).pathname.replace(/\/+$/, "") || "/";
+  const basePath = siteBasePath(site.url);
   const server = await startStaticServer({ root, basePath });
   try {
     const localUrl = localUrlForPage(server.url, site.url, pageUrl);
@@ -151,7 +155,7 @@ async function scanSiteFor(context, site, dir) {
       ref: site.branch
     });
     if (!exported.ok) throw new Error(`branch audit export failed: ${exported.reason}`);
-    const basePath = new URL(site.url).pathname.replace(/\/+$/, "") || "/";
+    const basePath = siteBasePath(site.url);
     server = await startStaticServer({ root: exportDir, basePath });
     const localSite = { ...site, url: localUrlForPage(server.url, site.url, site.url) };
     context.runLog.append({

@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { validateRunId } from "./safe-path.js";
 
 export const DEFAULT_MAX_MODEL_CALLS = 50;
 export const DEFAULT_MAX_TIRION_CALLS = 20;
@@ -46,6 +47,8 @@ export function loadConfig({ env = process.env, args = {} } = {}) {
   const modelSpec = env.OMEGA_MODEL?.trim() || (env.GEMINI_API_KEY ? "gemini:gemini-3.5-flash" : "echo");
   const sitesPath = resolve(rootDir, args.sites ?? env.NIGHTLIGHT_SITES ?? "sites.json");
   const { cycleMinutes, cycleMs } = parseCycle(env);
+  const runId = args.runId ?? env.NIGHTLIGHT_RUN_ID ?? null;
+  if (runId !== null) validateRunId(runId);
   return {
     rootDir,
     sitesPath,
@@ -62,6 +65,6 @@ export function loadConfig({ env = process.env, args = {} } = {}) {
     dryRun: Boolean(args.dryRun),
     loop: Boolean(args.loop),
     hours: parseHours(args.hours),
-    runId: args.runId ?? env.NIGHTLIGHT_RUN_ID ?? null
+    runId
   };
 }

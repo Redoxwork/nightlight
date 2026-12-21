@@ -1,10 +1,49 @@
+export function stripTrailingSlashes(value) {
+  const text = String(value ?? "");
+  let end = text.length;
+  while (end > 0 && text[end - 1] === "/") end -= 1;
+  return text.slice(0, end);
+}
+
+export function stripLeadingSlashes(value) {
+  const text = String(value ?? "");
+  let start = 0;
+  while (start < text.length && text[start] === "/") start += 1;
+  return text.slice(start);
+}
+
+export function collapseRepeatedSlashes(value) {
+  const text = String(value ?? "");
+  let result = "";
+  let previousWasSlash = false;
+  for (const character of text) {
+    if (character === "/") {
+      if (!previousWasSlash) result += character;
+      previousWasSlash = true;
+    } else {
+      result += character;
+      previousWasSlash = false;
+    }
+  }
+  return result;
+}
+
+export function stripEdgeHyphens(value) {
+  const text = String(value ?? "");
+  let start = 0;
+  let end = text.length;
+  while (start < end && text[start] === "-") start += 1;
+  while (end > start && text[end - 1] === "-") end -= 1;
+  return text.slice(start, end);
+}
+
 export function slugify(value) {
-  const slug = String(value ?? "")
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 60);
+  const slug = stripEdgeHyphens(
+    String(value ?? "")
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, "-")
+  ).slice(0, 60);
   return slug || "site";
 }
 

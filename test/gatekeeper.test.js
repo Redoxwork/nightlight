@@ -70,3 +70,14 @@ test("gatekeeper compares broken-link findings by target URL", () => {
     true
   );
 });
+
+test("gatekeeper sorts new violations with a string comparator", () => {
+  const finding = axeFinding();
+  const verdict = evaluateRecheck({
+    finding,
+    beforeFindings: [],
+    afterFindings: ["z-rule|z-selector", "a-rule|a-selector", "m-rule|m-selector"]
+  });
+  assert.equal(verdict.kept, false);
+  assert.match(verdict.reason, /a-rule\|a-selector, m-rule\|m-selector, z-rule\|z-selector/);
+});

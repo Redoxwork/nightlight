@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fingerprintFinding, mapFindingUrls } from "./findings.js";
 import { cleanWorktree, commitAll, exportSubdirFromHead } from "./git.js";
 import { liveUrlForLocalPage, localUrlForPage, startStaticServer } from "./local-site.js";
+import { stripTrailingSlashes } from "./util.js";
 
 export function evaluateRecheck({ finding, beforeFindings, afterFindings }) {
   const target = fingerprintFinding(finding);
@@ -12,7 +13,7 @@ export function evaluateRecheck({ finding, beforeFindings, afterFindings }) {
   if (after.has(target)) {
     return { kept: false, reason: `target violation still present: ${target}` };
   }
-  const fresh = [...after].filter((fingerprint) => !before.has(fingerprint)).sort();
+  const fresh = [...after].filter((fingerprint) => !before.has(fingerprint)).sort((a, b) => a.localeCompare(b));
   if (fresh.length > 0) {
     return { kept: false, reason: `new violations on page: ${fresh.join(", ")}` };
   }
@@ -60,7 +61,7 @@ export async function gateSubdirFix({ site, finding, dir, dryRun, recheckPage })
       if (!dryRun) cleanWorktree(dir);
       return { kept: false, reason: `re-check failed: ${exported.reason}` };
     }
-    const basePath = new URL(site.url).pathname.replace(/\/+$/, "") || "/";
+    const basePath = stripTrailingSlashes(new URL(site.url).pathname) || "/";
     server = await startStaticServer({ root: unfixedDir, basePath });
     const mapUrl = (url) => (typeof url === "string" ? liveUrlForLocalPage(server.url, site.url, url) : url);
     const mapRecheck = (result) => {

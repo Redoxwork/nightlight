@@ -109,3 +109,34 @@ test("applyFix records a clone failure as blocked without running Tirion", async
     rmSync(rootDir, { recursive: true, force: true });
   }
 });
+
+test("applyFix accepts a subdir with trailing slashes and keeps changes inside it", async () => {
+  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-fixer-subdir-slash-"));
+  try {
+    const workDir = join(rootDir, "work");
+    const remoteDir = join(rootDir, "remote.git");
+    spawnSync("git", ["init", "-b", "main", workDir], { encoding: "utf8" });
+    mkdirSync(join(workDir, "demo-site"), { recursive: true });
+    writeFileSync(join(workDir, "demo-site", "index.html"), '<img class="hero" src="hero.png">\n', "utf8");
+    spawnSync("git", ["add", "-A"], { cwd: workDir });
+    spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "init"], {
+      cwd: workDir
+    });
+    assert.equal(spawnSync("git", ["clone", "--bare", workDir, remoteDir], { cwd: rootDir }).status, 0);
+    const result = await applyFix({
+      rootDir,
+      site: { ...site, repo: remoteDir, subdir: "demo-site//" },
+      finding: { rule: "image-alt", pageUrl: "https://example.com/nightlight/demo-site/", selector: "img.hero" },
+      branch: "nightlight/example-2026-12-21",
+      tirionBin: "tirion",
+      tirionTimeoutMs: 1000,
+      tirionRunner: async ({ targetDir }) => {
+        writeFileSync(join(targetDir, "demo-site", "index.html"), '<img class="hero" alt="Hero">\n', "utf8");
+        return { ok: true, exitCode: 0 };
+      }
+    });
+    assert.equal(result.ok, true, result.reason);
+  } finally {
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});

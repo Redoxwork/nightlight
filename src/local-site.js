@@ -1,6 +1,11 @@
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
+import {
+  collapseRepeatedSlashes,
+  stripLeadingSlashes,
+  stripTrailingSlashes
+} from "./util.js";
 
 const MIME_TYPES = Object.freeze({
   ".html": "text/html; charset=utf-8",
@@ -28,7 +33,7 @@ export function localPathForPage(siteUrl, pageUrl) {
   } else if (relative.startsWith(basePath)) {
     relative = relative.slice(basePath.length);
   }
-  relative = relative.replace(/^\/+/, "");
+  relative = stripLeadingSlashes(relative);
   return relative ? `/${relative}` : "/";
 }
 
@@ -49,14 +54,14 @@ export function liveUrlForLocalPage(serverUrl, siteUrl, pageUrl) {
   }
   if (page.origin !== server.origin) return pageUrl;
   const basePath = site.pathname.endsWith("/") ? site.pathname : `${site.pathname}/`;
-  const prefix = basePath.replace(/^\/+|\/+$/g, "");
-  let relative = page.pathname.replace(/^\/+/, "");
+  const prefix = stripTrailingSlashes(stripLeadingSlashes(basePath));
+  let relative = stripLeadingSlashes(page.pathname);
   if (prefix) {
     if (relative === prefix) relative = "";
     else if (relative.startsWith(`${prefix}/`)) relative = relative.slice(prefix.length + 1);
   }
   const live = new URL(site.href);
-  live.pathname = `${basePath}${relative}`.replace(/\/{2,}/g, "/");
+  live.pathname = collapseRepeatedSlashes(`${basePath}${relative}`);
   live.search = page.search;
   live.hash = "";
   return live.href;
@@ -64,7 +69,7 @@ export function liveUrlForLocalPage(serverUrl, siteUrl, pageUrl) {
 
 function stripBasePath(pathname, basePath) {
   if (!basePath || basePath === "/") return pathname;
-  const prefix = basePath.replace(/\/+$/, "");
+  const prefix = stripTrailingSlashes(basePath);
   if (pathname === prefix) return "/";
   if (pathname.startsWith(`${prefix}/`)) return pathname.slice(prefix.length);
   return pathname;
@@ -79,7 +84,7 @@ function resolveRequestFile(rootDir, requestUrl, basePath) {
   }
   pathname = stripBasePath(pathname, basePath);
   if (pathname.includes("\0")) return null;
-  const relative = pathname.replace(/^\/+/, "");
+  const relative = stripLeadingSlashes(pathname);
   const candidate = resolve(rootDir, relative || "index.html");
   if (candidate !== rootDir && !candidate.startsWith(`${rootDir}${sep}`)) return null;
   if (!existsSync(candidate)) return null;

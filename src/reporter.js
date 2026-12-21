@@ -388,7 +388,7 @@ footer { color:var(--muted); text-align:center; padding:28px 16px; font-size:.85
 export function writeReports(runDir, data) {
   const markdownPath = join(runDir, "MORNING_REPORT.md");
   const htmlPath = join(runDir, "MORNING_REPORT.html");
-  writeTextAtomic(markdownPath, `${renderMarkdown(data)}\n`);
-  writeTextAtomic(htmlPath, renderHtml(data));
+  writeTextAtomic(markdownPath, `${renderMarkdown(data)}\n`, { baseDir: runDir });
+  writeTextAtomic(htmlPath, renderHtml(data), { baseDir: runDir });
   return { markdownPath, htmlPath };
 }
