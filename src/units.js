@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_MAX_TIRION_CALLS, DEFAULT_TIRION_TIMEOUT_MS } from "./config.js";
-import { createFindingId, fingerprintFinding } from "./findings.js";
+import { createFindingId, fingerprintFinding, mapFindingUrls } from "./findings.js";
 import { applyFix, buildPullRequestDescription, buildPullRequestTitle } from "./fixer.js";
 import { gateFix, gateSubdirFix } from "./gatekeeper.js";
 import {
@@ -88,15 +88,6 @@ function buildScannedPages(site, scan) {
   return { pages, findings };
 }
 
-function mapBranchFinding(site, finding, mapUrl) {
-  const pageUrl = mapUrl(finding.pageUrl);
-  const targetUrl = finding.targetUrl ? mapUrl(finding.targetUrl) : finding.targetUrl;
-  if (pageUrl === finding.pageUrl && targetUrl === finding.targetUrl) return finding;
-  const mapped = { ...finding, pageUrl };
-  if (finding.targetUrl !== undefined) mapped.targetUrl = targetUrl;
-  return { ...mapped, id: createFindingId(site.slug, mapped) };
-}
-
 function mapBranchScan(site, scan, serverUrl) {
   const mapUrl = (url) => (typeof url === "string" ? liveUrlForLocalPage(serverUrl, site.url, url) : url);
   return {
@@ -104,10 +95,35 @@ function mapBranchScan(site, scan, serverUrl) {
     pages: (scan.pages ?? []).map((page) => ({
       ...page,
       url: mapUrl(page.url),
-      findings: (page.findings ?? []).map((finding) => mapBranchFinding(site, finding, mapUrl))
+      findings: (page.findings ?? []).map((finding) => mapFindingUrls(site, finding, mapUrl))
     })),
     failedPages: (scan.failedPages ?? []).map((page) => ({ ...page, url: mapUrl(page.url) }))
   };
+}
+
+async function recheckLocalTarget(context, site, pageUrl) {
+  const dir = targetDirFor(context.rootDir, site);
+  const root = site.subdir ? join(dir, site.subdir) : dir;
+  if (!existsSync(root)) throw new Error(`local site copy not found at ${root}`);
+  const basePath = new URL(site.url).pathname.replace(/\/+$/, "") || "/";
+  const server = await startStaticServer({ root, basePath });
+  try {
+    const localUrl = localUrlForPage(server.url, site.url, pageUrl);
+    const localSite = { ...site, url: localUrl };
+    const result = await context.auditor.recheckPage(localSite, localUrl);
+    const mapUrl = (url) => (typeof url === "string" ? liveUrlForLocalPage(server.url, site.url, url) : url);
+    const mapped = {
+      ...result,
+      url: mapUrl(result.url),
+      findings: (result.findings ?? []).map((finding) => mapFindingUrls(site, finding, mapUrl))
+    };
+    if (result.checks) {
+      Object.defineProperty(mapped, "checks", { value: result.checks, enumerable: false });
+    }
+    return mapped;
+  } finally {
+    await server.close();
+  }
 }
 
 function branchAuditDir(context, site) {
@@ -266,17 +282,14 @@ async function runFixerApply(context, meta, site, finding) {
   );
   if (earlierFixed) {
     let stillPresent;
-    const pageFindings = site.pages?.[finding.pageUrl]?.findings;
-    if (site.subdir && Array.isArray(pageFindings)) {
-      stillPresent = pageFindings.includes(fingerprintFinding(finding));
-    } else {
-      try {
-        const recheck = await context.auditor.recheckPage(site, finding.pageUrl);
-        const fingerprints = (recheck?.findings ?? []).map(fingerprintFinding);
-        stillPresent = fingerprints.includes(fingerprintFinding(finding));
-      } catch {
-        stillPresent = Array.isArray(pageFindings) ? pageFindings.includes(fingerprintFinding(finding)) : true;
-      }
+    try {
+      const recheck = await recheckLocalTarget(context, site, finding.pageUrl);
+      const checkUnavailable = finding.source === "link-check" && recheck?.checks?.linkCheck === false;
+      const fingerprints = (recheck?.findings ?? []).map(fingerprintFinding);
+      stillPresent = checkUnavailable || fingerprints.includes(fingerprintFinding(finding));
+    } catch {
+      // The local check could not run, so this finding is not known to be fixed.
+      stillPresent = true;
     }
     if (!stillPresent) {
       return {
@@ -415,7 +428,7 @@ async function runGatekeeper(context, meta, site) {
         finding,
         dir,
         dryRun: context.state.dryRun,
-        recheckPage: (url) => context.auditor.recheckPage(site, url)
+        recheckPage: (url, localSite) => context.auditor.recheckPage(localSite ?? site, url)
       });
     } else {
       outcome = await gateFix({

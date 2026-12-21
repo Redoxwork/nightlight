@@ -1,0 +1,65 @@
+tirion: session sess_f8f790b78437c6bd
+tool: shell, ls -la && cat package.json && find src test scripts -type f | sort
+tool: read_slice, README.md
+tool: read_slice, src/scout.js
+tool: read_slice, src/local-site.js
+tool: read_slice, src/fixer.js
+tool: read_slice, src/gatekeeper.js
+tool: read_slice, src/runner.js
+tool: read_slice, src/findings.js
+tool: read_slice, src/loop.js
+tool: read_slice, src/tirion.js
+tool: read_slice, src/units.js
+tool: read_slice, src/crew.js
+tool: read_slice, src/crew-state.js
+tool: shell, cat sites.json; echo ---; cat demo-site/index.html; echo ---; ls demo-site; echo ---; cat test/fixtures/broken-site/index.html; echo ---; sed -n '1,240p' test/gatekeeper.test.js; echo ---; sed -n '1,260p' test/subdir-gatekeeper.test.js
+tool: shell, sed -n '1,300p' test/branch-audit.test.js; echo ---; sed -n '1,320p' test/crew.test.js; echo ---; sed -n '1,260p' test/local-site.test.js
+tool: shell, grep -RIn "already fixed\|recheckPage\|gateSubdirFix\|scanSiteFor\|liveUrlForLocalPage\|localUrlForPage" src test | head -200
+tool: shell, sed -n '1,360p' test/runner.test.js; echo ---; sed -n '1,380p' test/runner-features.test.js
+tool: shell, sed -n '1,520p' test/hardening.test.js
+tool: shell, sed -n '1,260p' test/scout.test.js; echo ---; sed -n '1,220p' test/scout.integration.test.js
+tool: shell, cat package.json; echo ---; cat eslint.config.js; echo ---; git log --oneline -5; echo ---; cat .github/workflows/* 2>/dev/null | head -200
+tool: shell, find docs -type f | sort | head -80; echo ---; cat demo-site/KNOWN_ISSUES.md; echo ---; cat test/fixtures/broken-site/logo.svg | head -5; ls test/fixtures/broken-site
+tool: shell, wc -l docs/tirion-sessions/*.txt; tail -100 docs/tirion-prompts/05-hardening.md
+tool: shell, sed -n '1,340p' src/reporter.js; echo ---; sed -n '240,520p' test/scout.test.js
+tool: shell, node -e "import('playwright').then(({chromium})=>console.log(chromium.executablePath()))"; ls ~/.cache/ms-playwright 2>/dev/null | head
+tool: shell, sed -n '1,400p' src/git.js
+tool: shell, grep -n -C 8 "recheckPage" test/hardening-cli.test.js test/loop.test.js test/runner-features.test.js test/crew.test.js test/runner.test.js
+tool: apply_patch, src/findings.js
+tool: apply_patch, src/units.js
+tool: apply_patch, src/scout.js
+tool: shell, npm run lint && npm test
+tool: shell, npm run lint && npm test, failed: exit 1
+tool: apply_patch, src/units.js
+tool: shell, sed -n '1,260p' src/triage.js
+tool: write_file, test/local-link-check.test.js
+tool: shell, npm run lint && npm test
+tool: shell, node --input-type=module -e ' import { startStaticServer } from "./src/local-site.js"; import { createBrowserAuditor } from "./src/scout.js"; const server = await startStaticServer({ root: "test/fixtures/broken-site" }); const auditor = createBrowserAuditor({ maxPages: 1 }); try { const site = { name: "Broken fixture", slug: "broken-fixture", url: "https://example.com/nightlight/broken/" }; const result = await auditor.recheckPage(site, server.url + "/"); const link = result.findings.find((f) => f.rule === "broken-internal-link"); console.log(JSON.stringify({ rules: result.findings.map((f) => f.rule), link: link && { targetUrl: link.targetUrl, isInternal: link.isInternal, checks: result.checks } })); } finally { await auditor.close(); await server.close(); } '
+tool: shell, npm run coverage
+Fixed the local link-check bug.
+
+What changed:
+- `src/scout.js`
+  - Local `auditPage` now defaults the link-check origin to the audited page URL, so links resolve against the local server.
+  - Records whether link extraction/checking actually ran, and skips declaring a broken link fixed when it could not run.
+- `src/findings.js`
+  - Added `mapFindingUrls` to map local page/target URLs back to live URLs across finding fields, selectors, help text, and IDs.
+- `src/local-site.js`
+  - `liveUrlForLocalPage` now handles local paths that include the site base path.
+- `src/gatekeeper.js`
+  - Subdir gate rechecks map all local findings back to live URLs before matching and storing.
+  - Rejects a fix if a link-check finding’s link check could not run.
+- `src/units.js`
+  - Pre-check before calling Tirion now serves the target copy locally and re-runs the same auditor, mapping results back to live URLs.
+  - If the local check cannot run, the finding is treated as still present and Tirion is called normally.
+  - Branch audit uses the shared URL mapping helper.
+
+Regression tests added in `test/local-link-check.test.js`:
+- Local re-audit of `test/fixtures/broken-site` keeps its `broken-internal-link` finding and maps it to the live URL.
+- End-to-end crew pre-check does not mark the broken link already fixed when the local copy still links to `missing.html`; Tirion is called and the gatekeeper rejects it as still present.
+
+Validation:
+- `npm run lint` passed.
+- `npm run coverage` passed: 102 tests, 0 failures.
+tirion: Waiting for the memory pass to end; ctrl+c stops waiting and closes the session
+tirion: completed in 3m 25s, 36 tool calls, 13 files, deepseek/deepseek-v4.1-flash-1214, 1,848,897 input and 43,951 output tokens, $0.06, session sess_f8f790b78437c6bd

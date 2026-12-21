@@ -42,8 +42,8 @@ function axeFindings(site, pageUrl, violations) {
 }
 
 async function collectPageRefs(page) {
-  return page
-    .$$eval("a[href], img[src]", (elements) =>
+  try {
+    const refs = await page.$$eval("a[href], img[src]", (elements) =>
       elements.map((element) => {
         const tag = element.tagName.toLowerCase();
         return {
@@ -51,8 +51,11 @@ async function collectPageRefs(page) {
           url: tag === "img" ? element.src : element.href
         };
       })
-    )
-    .catch(() => []);
+    );
+    return { refs: Array.isArray(refs) ? refs : [], ok: true };
+  } catch {
+    return { refs: [], ok: false };
+  }
 }
 
 async function fetchStatus(url, fetchImpl = fetch) {
@@ -126,18 +129,23 @@ export async function auditPage(
   url,
   {
     site,
-    origin = new URL(site.url).origin,
+    origin = new URL(url).origin,
     axeBuilder = (target) => new AxeBuilder({ page: target }),
     fetchImpl = fetch
   } = {}
 ) {
   const axeResults = await axeBuilder(page).analyze();
-  const refs = await collectPageRefs(page);
+  const collected = await collectPageRefs(page);
   const findings = [
     ...axeFindings(site, url, axeResults.violations ?? []),
-    ...(await brokenReferenceFindings(site, url, refs, origin, { fetchImpl }))
+    ...(await brokenReferenceFindings(site, url, collected.refs, origin, { fetchImpl }))
   ].map((finding) => ({ ...finding, id: createFindingId(site.slug, finding) }));
-  return { url, score: scoreFindings(findings), findings };
+  const result = { url, score: scoreFindings(findings), findings };
+  Object.defineProperty(result, "checks", {
+    value: { axe: true, linkCheck: collected.ok },
+    enumerable: false
+  });
+  return result;
 }
 
 async function crawlSite(page, site, { maxPages, auditPageFn }) {

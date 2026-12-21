@@ -1,9 +1,9 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fingerprintFinding } from "./findings.js";
+import { fingerprintFinding, mapFindingUrls } from "./findings.js";
 import { cleanWorktree, commitAll, exportSubdirFromHead } from "./git.js";
-import { localUrlForPage, startStaticServer } from "./local-site.js";
+import { liveUrlForLocalPage, localUrlForPage, startStaticServer } from "./local-site.js";
 
 export function evaluateRecheck({ finding, beforeFindings, afterFindings }) {
   const target = fingerprintFinding(finding);
@@ -27,6 +27,10 @@ export async function gateFix({ finding, pageState, recheck, dir, dryRun }) {
     if (!dryRun) cleanWorktree(dir);
     return { kept: false, reason: `re-check failed: ${err.message}` };
   }
+  if (finding.source === "link-check" && recheckResult?.checks?.linkCheck === false) {
+    if (!dryRun) cleanWorktree(dir);
+    return { kept: false, reason: `re-check could not run link check for ${fingerprintFinding(finding)}` };
+  }
   const afterFingerprints = (recheckResult.findings ?? []).map(fingerprintFinding);
   const verdict = evaluateRecheck({
     finding,
@@ -47,13 +51,6 @@ export async function gateFix({ finding, pageState, recheck, dir, dryRun }) {
   return { kept: true, reason: null, score: recheckResult.score, findings: afterFingerprints };
 }
 
-function findingForLocalAudit(finding, site, serverUrl) {
-  if (finding.source === "link-check" && finding.targetUrl) {
-    return { ...finding, targetUrl: localUrlForPage(serverUrl, site.url, finding.targetUrl) };
-  }
-  return finding;
-}
-
 export async function gateSubdirFix({ site, finding, dir, dryRun, recheckPage }) {
   const unfixedDir = mkdtempSync(join(tmpdir(), "nightlight-unfixed-"));
   let server = null;
@@ -65,13 +62,25 @@ export async function gateSubdirFix({ site, finding, dir, dryRun, recheckPage })
     }
     const basePath = new URL(site.url).pathname.replace(/\/+$/, "") || "/";
     server = await startStaticServer({ root: unfixedDir, basePath });
+    const mapUrl = (url) => (typeof url === "string" ? liveUrlForLocalPage(server.url, site.url, url) : url);
+    const mapRecheck = (result) => {
+      const mapped = {
+        ...result,
+        url: mapUrl(result.url),
+        findings: (result.findings ?? []).map((item) => mapFindingUrls(site, item, mapUrl))
+      };
+      if (result.checks) {
+        Object.defineProperty(mapped, "checks", { value: result.checks, enumerable: false });
+      }
+      return mapped;
+    };
     const localUrl = localUrlForPage(server.url, site.url, finding.pageUrl);
-    const before = await recheckPage(localUrl);
+    const localSite = { ...site, url: localUrl };
+    const before = mapRecheck(await recheckPage(localUrl, localSite));
     server.setRoot(join(dir, site.subdir));
-    const after = await recheckPage(localUrl);
-    const localFinding = findingForLocalAudit(finding, site, server.url);
+    const after = mapRecheck(await recheckPage(localUrl, localSite));
     return await gateFix({
-      finding: localFinding,
+      finding,
       pageState: {
         score: before.score,
         findings: (before.findings ?? []).map(fingerprintFinding)

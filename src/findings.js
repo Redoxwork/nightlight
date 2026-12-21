@@ -26,6 +26,24 @@ export function createFindingId(siteSlug, finding) {
   return createHash("sha256").update(raw).digest("hex").slice(0, 12);
 }
 
+export function mapFindingUrls(site, finding, mapUrl) {
+  const pageUrl = typeof finding.pageUrl === "string" ? mapUrl(finding.pageUrl) : finding.pageUrl;
+  const targetUrl = typeof finding.targetUrl === "string" ? mapUrl(finding.targetUrl) : finding.targetUrl;
+  const pageChanged = pageUrl !== finding.pageUrl;
+  const targetChanged = targetUrl !== finding.targetUrl;
+  if (!pageChanged && !targetChanged) return finding;
+  const mapped = { ...finding, pageUrl };
+  if (finding.targetUrl !== undefined) mapped.targetUrl = targetUrl;
+  if (targetChanged) {
+    for (const key of ["selector", "help", "description", "failureSummary", "html"]) {
+      if (typeof mapped[key] === "string" && mapped[key].includes(finding.targetUrl)) {
+        mapped[key] = mapped[key].split(finding.targetUrl).join(targetUrl);
+      }
+    }
+  }
+  return { ...mapped, id: createFindingId(site.slug, mapped) };
+}
+
 export function scoreFindings(findings) {
   const penalty = findings.reduce((total, finding) => {
     if (finding.source === "link-check") return total + LINK_CHECK_PENALTY;

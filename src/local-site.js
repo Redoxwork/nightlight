@@ -49,7 +49,12 @@ export function liveUrlForLocalPage(serverUrl, siteUrl, pageUrl) {
   }
   if (page.origin !== server.origin) return pageUrl;
   const basePath = site.pathname.endsWith("/") ? site.pathname : `${site.pathname}/`;
-  const relative = page.pathname.replace(/^\/+/, "");
+  const prefix = basePath.replace(/^\/+|\/+$/g, "");
+  let relative = page.pathname.replace(/^\/+/, "");
+  if (prefix) {
+    if (relative === prefix) relative = "";
+    else if (relative.startsWith(`${prefix}/`)) relative = relative.slice(prefix.length + 1);
+  }
   const live = new URL(site.href);
   live.pathname = `${basePath}${relative}`.replace(/\/{2,}/g, "/");
   live.search = page.search;
