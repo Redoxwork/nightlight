@@ -1,0 +1,44 @@
+{
+  "name": "nightlight",
+  "version": "1.0.0",
+  "description": "Overnight AI crew that audits live sites, fixes safe accessibility and broken-link issues, and writes a morning report",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "start": "node src/cli.js",
+    "test": "node --test",
+    "coverage": "c8 --reporter=lcov --reporter=text node --test",
+    "lint": "eslint ."
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Redoxwork/nightlight.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/Redoxwork/nightlight/issues"
+  },
+  "homepage": "https://github.com/Redoxwork/nightlight#readme",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.18"
+  },
+  "dependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@future-agi/omega-core": "^1.9.0",
+    "@future-agi/omega-memory": "^1.9.0",
+    "@future-agi/omega-sdk": "^1.9.0",
+    "playwright": "^1.66.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "c8": "^12.0.0",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0"
+  }
+}

@@ -1,0 +1,223 @@
+import AxeBuilder from "@axe-core/playwright";
+import { chromium } from "playwright";
+import { createFindingId, scoreFindings } from "./findings.js";
+import { truncate } from "./util.js";
+
+const MAX_REFS_PER_PAGE = 100;
+const REF_TIMEOUT_MS = 10_000;
+const NAVIGATION_TIMEOUT_MS = 30_000;
+const REF_CHUNK_SIZE = 5;
+
+function normalizePageUrl(rawUrl, base) {
+  const url = new URL(rawUrl, base);
+  url.hash = "";
+  return url.href;
+}
+
+function isHttpUrl(url) {
+  return url.protocol === "http:" || url.protocol === "https:";
+}
+
+function axeFindings(site, pageUrl, violations) {
+  const findings = [];
+  for (const violation of violations) {
+    for (const node of violation.nodes ?? []) {
+      findings.push({
+        site: site.name,
+        siteSlug: site.slug,
+        pageUrl,
+        source: "axe",
+        rule: violation.id,
+        impact: node.impact ?? violation.impact ?? "moderate",
+        description: violation.description ?? "",
+        help: violation.help ?? "",
+        helpUrl: violation.helpUrl ?? "",
+        selector: (node.target ?? []).map(String).join(" "),
+        html: truncate(node.html ?? "", 500),
+        failureSummary: truncate(node.failureSummary ?? "", 500)
+      });
+    }
+  }
+  return findings;
+}
+
+async function collectPageRefs(page) {
+  return page
+    .$$eval("a[href], img[src]", (elements) =>
+      elements.map((element) => {
+        const tag = element.tagName.toLowerCase();
+        return {
+          tag,
+          url: tag === "img" ? element.src : element.href
+        };
+      })
+    )
+    .catch(() => []);
+}
+
+async function fetchStatus(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REF_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      redirect: "follow",
+      signal: controller.signal,
+      headers: { "user-agent": "NightlightAudit/1.0" }
+    });
+    await response.body?.cancel?.();
+    return response.status;
+  } catch {
+    return 0;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function brokenReferenceFindings(site, pageUrl, refs, origin) {
+  const unique = new Map();
+  for (const ref of refs) {
+    if (!ref.url) continue;
+    let parsed;
+    try {
+      parsed = new URL(ref.url);
+    } catch {
+      continue;
+    }
+    if (!isHttpUrl(parsed)) continue;
+    const key = `${ref.tag}|${parsed.href}`;
+    if (!unique.has(key)) unique.set(key, { tag: ref.tag, url: parsed.href });
+  }
+  const entries = [...unique.values()].slice(0, MAX_REFS_PER_PAGE);
+  const findings = [];
+  for (let index = 0; index < entries.length; index += REF_CHUNK_SIZE) {
+    const batch = entries.slice(index, index + REF_CHUNK_SIZE);
+    const checked = await Promise.all(
+      batch.map(async (entry) => ({ ...entry, status: await fetchStatus(entry.url) }))
+    );
+    for (const entry of checked) {
+      if (entry.status > 0 && entry.status < 400) continue;
+      const isImage = entry.tag === "img";
+      const isInternal = new URL(entry.url).origin === origin;
+      const rule = isImage ? "broken-image" : isInternal ? "broken-internal-link" : "broken-external-link";
+      findings.push({
+        site: site.name,
+        siteSlug: site.slug,
+        pageUrl,
+        source: "link-check",
+        rule,
+        impact: "serious",
+        description: `${isImage ? "Image" : "Link"} returned ${entry.status || "no response"}`,
+        help: `Broken ${isImage ? "image" : "link"}: ${entry.url}`,
+        selector: `${entry.tag}[${isImage ? "src" : "href"}="${entry.url}"]`,
+        html: "",
+        failureSummary: `HTTP status ${entry.status || "unreachable"}`,
+        targetUrl: entry.url,
+        isImage,
+        isInternal
+      });
+    }
+  }
+  return findings;
+}
+
+export async function auditPage(page, url, { site, origin = new URL(site.url).origin } = {}) {
+  const axeResults = await new AxeBuilder({ page }).analyze();
+  const refs = await collectPageRefs(page);
+  const findings = [
+    ...axeFindings(site, url, axeResults.violations ?? []),
+    ...(await brokenReferenceFindings(site, url, refs, origin))
+  ].map((finding) => ({ ...finding, id: createFindingId(site.slug, finding) }));
+  return { url, score: scoreFindings(findings), findings };
+}
+
+async function crawlSite(page, site, { maxPages, auditPageFn }) {
+  const origin = new URL(site.url).origin;
+  const queue = [normalizePageUrl(site.url)];
+  const seen = new Set();
+  const pages = [];
+  while (queue.length > 0 && pages.length < maxPages) {
+    const url = queue.shift();
+    if (seen.has(url)) continue;
+    seen.add(url);
+    let response;
+    try {
+      response = await page.goto(url, { waitUntil: "networkidle", timeout: NAVIGATION_TIMEOUT_MS });
+    } catch (err) {
+      if (pages.length === 0) throw err;
+      continue;
+    }
+    if (response && response.status() >= 400) {
+      if (pages.length === 0) throw new Error(`page ${url} returned HTTP ${response.status()}`);
+      continue;
+    }
+    let audit;
+    try {
+      audit = await auditPageFn(page, url, { site, origin });
+    } catch (err) {
+      if (pages.length === 0) throw err;
+      continue;
+    }
+    pages.push(audit);
+    const links = await page
+      .$$eval("a[href]", (anchors) => anchors.map((anchor) => anchor.href))
+      .catch(() => []);
+    for (const link of links) {
+      let normalized;
+      try {
+        normalized = normalizePageUrl(link);
+      } catch {
+        continue;
+      }
+      const parsed = new URL(normalized);
+      if (isHttpUrl(parsed) && parsed.origin === origin && !seen.has(normalized)) {
+        queue.push(normalized);
+      }
+    }
+  }
+  return { pages };
+}
+
+export function createBrowserAuditor({
+  maxPages = 20,
+  launch = () => chromium.launch({ headless: true }),
+  auditPageFn = auditPage
+} = {}) {
+  let browserPromise = null;
+  const getBrowser = () => {
+    browserPromise ??= launch();
+    return browserPromise;
+  };
+  const withPage = async (work) => {
+    const browser = await getBrowser();
+    const page = await browser.newPage();
+    try {
+      return await work(page);
+    } finally {
+      await page.close();
+    }
+  };
+  return {
+    scanSite(site) {
+      return withPage((page) => crawlSite(page, site, { maxPages, auditPageFn }));
+    },
+    recheckPage(site, pageUrl) {
+      return withPage(async (page) => {
+        const response = await page.goto(pageUrl, {
+          waitUntil: "networkidle",
+          timeout: NAVIGATION_TIMEOUT_MS
+        });
+        if (response && response.status() >= 400) {
+          throw new Error(`page ${pageUrl} returned HTTP ${response.status()}`);
+        }
+        return auditPageFn(page, pageUrl, { site, origin: new URL(site.url).origin });
+      });
+    },
+    async close() {
+      if (!browserPromise) return;
+      const browser = await browserPromise;
+      browserPromise = null;
+      await browser.close();
+    }
+  };
+}

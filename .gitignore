@@ -70,6 +70,10 @@ web_modules/
 .env.*
 !.env.example
 
+# Nightlight local state, cloned target repos and coverage output
+.nightlight/
+coverage/
+
 # parcel-bundler cache (https://parceljs.org/)
 .cache
 .parcel-cache

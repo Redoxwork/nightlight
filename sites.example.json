@@ -1,0 +1,9 @@
+{
+  "sites": [
+    {
+      "name": "Example Site",
+      "url": "https://example.com",
+      "repo": "https://github.com/your-org/your-site.git"
+    }
+  ]
+}
