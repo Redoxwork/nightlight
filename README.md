@@ -32,7 +32,7 @@ It never fakes a fix: a change only stays if the re-check proves the problem is 
 
 - **Omega** owns the crew: one workflow step per agent, a durable run store so a killed process resumes from its last saved step, a run lock so two processes never fight over one run, and an append-only `run.log`.
 - **Tirion** does two jobs: it built this whole project through headless sessions in GitHub Actions, and at night it is the Fixer's worker, making one small fix at a time on a branch.
-- **SonarQube Cloud** gates both Nightlight itself and every fix branch the crew pushes. Every Tirion build triggers a scan, the quality gate on `main` is green, and `main` has a rule that blocks merging until the `sonar` check passes. Nightlight opens fix pull requests as drafts and only Gatekeeper's Sonar gate marks them ready after the quality gate passes.
+- **SonarQube Cloud** gates both Nightlight itself and every fix branch the crew pushes. The scan of a fix branch covers Nightlight's code and the website files being fixed (`demo-site`, `real-sites`). Every Tirion build triggers a scan, the quality gate on `main` is green, and `main` has a rule that blocks merging until the `sonar` check passes. Nightlight opens fix pull requests as drafts and only Gatekeeper's Sonar gate marks them ready after the quality gate passes.
 
 ## Watch it work
 

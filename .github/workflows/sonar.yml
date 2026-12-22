@@ -41,7 +41,8 @@ jobs:
           # A scan started on a fix branch (by the crew) goes to the separate gate project
           # redoxwork_redoxwork-nightlight-gate, analysed as its main branch, because the free
           # SonarQube Cloud plan only allows quality gates on main branches.
+          # That scan also covers demo-site and real-sites, because those are the files the crew fixes.
           args: >
             -Dsonar.qualitygate.wait=true
             -Dsonar.qualitygate.timeout=600
-            ${{ github.event_name == 'workflow_dispatch' && github.ref_name != 'main' && format('-Dsonar.projectKey=redoxwork_redoxwork-nightlight-gate -Dsonar.branch.name=master -Dsonar.projectVersion={0}', github.sha) || '' }}
+            ${{ github.event_name == 'workflow_dispatch' && github.ref_name != 'main' && format('-Dsonar.projectKey=redoxwork_redoxwork-nightlight-gate -Dsonar.branch.name=master -Dsonar.projectVersion={0} -Dsonar.sources=src,demo-site,real-sites -Dsonar.coverage.exclusions=demo-site/**,real-sites/**', github.sha) || '' }}
