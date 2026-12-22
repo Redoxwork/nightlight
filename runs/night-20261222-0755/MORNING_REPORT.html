@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nightlight Morning Report night-20261222-0755</title>
+<style>
+:root { --ink:#1b2430; --muted:#5c6b7a; --line:#dde4ea; --bg:#f4f7fa; --card:#fff; --accent:#1f6feb; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+header { background:#14243a; color:#fff; padding:32px 24px; }
+main { max-width:1040px; margin:0 auto; padding:24px; }
+h1 { margin:0 0 8px; font-size:1.8rem; }
+h2 { margin:28px 0 10px; font-size:1.25rem; }
+.meta { color:#c7d4e2; font-size:.95rem; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; margin-top:18px; }
+.summary { font-size:1.05rem; }
+.stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; margin-top:12px; }
+.stat { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; }
+.stat .label { color:var(--muted); font-size:.8rem; text-transform:uppercase; letter-spacing:.04em; }
+.stat .value { font-size:1.35rem; font-weight:700; margin-top:4px; }
+table { width:100%; border-collapse:collapse; margin-top:10px; font-size:.92rem; background:var(--card); }
+th, td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--line); vertical-align:top; word-break:break-word; }
+th { color:var(--muted); font-size:.78rem; text-transform:uppercase; letter-spacing:.04em; }
+.empty { color:var(--muted); font-style:italic; }
+.grade { display:inline-block; min-width:28px; text-align:center; padding:2px 7px; border-radius:6px; font-weight:700; color:#fff; }
+.grade-A { background:#1a7f37; } .grade-B { background:#2f8f5b; } .grade-C { background:#9a6700; }
+.grade-D { background:#bc4c00; } .grade-F { background:#b42318; } .grade-NA { background:#6e7781; }
+.score { color:var(--muted); font-size:.85rem; } .arrow { color:var(--muted); }
+footer { color:var(--muted); text-align:center; padding:28px 16px; font-size:.85rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Nightlight Morning Report</h1>
+  <div class="meta">Run night-20261222-0755 | Status complete | Live run | Cycles: 6</div>
+  <div class="meta">Started: 2026-12-22T07:55:48.006Z | Ended: 2026-12-22T08:22:09.880Z</div>
+</header>
+<main>
+  <div class="card summary">Audited 2 site(s): 8 fix(es) kept, 0 rejected, 0 blocked, 0 deferred, 0 regression(s) and 0 failed audit(s), and 2 item(s) need human review. SonarQube gates: 0 passed, 0 failed.</div>
+  <div class="stats">
+    <div class="stat"><div class="label">Cycles</div><div class="value">6</div></div>
+    <div class="stat"><div class="label">Duration</div><div class="value">26m 22s</div></div>
+    <div class="stat"><div class="label">Steps</div><div class="value">651</div></div>
+    <div class="stat"><div class="label">Model calls</div><div class="value">18</div></div>
+    <div class="stat"><div class="label">Tirion calls</div><div class="value">8</div></div>
+    <div class="stat"><div class="label">Estimated cost</div><div class="value">$0.0000</div></div>
+  </div>
+  <section class="card"><h2>Timeline</h2><ul><li>2026-12-22T07:58:17.241Z | audited Crumb &amp; Co demo (3 pages), Redox portfolio (1 page) | 8 kept, 2 needs human</li><li>cycles 2-6: re-checked, nothing new</li></ul></section>
+  <section class="card"><h2>Site grades</h2><table><thead><tr><th>Site</th><th>Pages</th><th>Before -&amp;gt; After</th><th>Notes</th></tr></thead><tbody><tr><td>Crumb &amp; Co demo</td><td>3</td><td><span class="grade grade-D">D</span> <span class="score">68</span> <span class="arrow">-&gt;</span> <span class="grade grade-A">A</span> <span class="score">100</span></td><td>PR: https://github.com/Redoxwork/nightlight/pull/2</td></tr>
+<tr><td>Redox portfolio</td><td>1</td><td><span class="grade grade-A">A</span> <span class="score">90</span> <span class="arrow">-&gt;</span> <span class="grade grade-A">A</span> <span class="score">90</span></td><td></td></tr></tbody></table></section>
+  <div class="card"><section><h2>SonarQube gate</h2><table><thead><tr><th>Site</th><th>Gate</th><th>Dashboard</th><th>Actions run</th><th>Reason</th></tr></thead><tbody><tr><td>Crumb &amp; Co demo</td><td>skipped</td><td></td><td></td><td>no branch pushed</td></tr></div>
+<div class="card"><tr><td>Redox portfolio</td><td>skipped</td><td></td><td></td><td>audit-only mode</td></tr></tbody></table></section></div>
+<div class="card"><section><h2>Failed audits</h2><p class="empty">No failed audits.</p></section></div>
+<div class="card"><section><h2>Regressions</h2><p class="empty">No regressions detected.</p></section></div>
+<div class="card"><section><h2>Fixes kept</h2><table><thead><tr><th>Site</th><th>Page</th><th>Rule</th><th>Detail</th></tr></thead><tbody><tr><td>Crumb &amp; Co demo</td><td>https://redoxwork.github.io/nightlight/demo-site/</td><td>image-alt</td><td>missing alt text</td></tr></div>
+<div class="card"><tr><td>Crumb &amp; Co demo</td><td>https://redoxwork.github.io/nightlight/demo-site/</td><td>image-alt</td><td>missing alt text</td></tr></div>
+<div class="card"><tr><td>Crumb &amp; Co demo</td><td>https://redoxwork.github.io/nightlight/demo-site/about.html</td><td>image-alt</td><td>missing alt text</td></tr></div>
+<div class="card"><tr><td>Crumb &amp; Co demo</td><td>https://redoxwork.github.io/nightlight/demo-site/contact.html</td><td>label</td><td>missing form label</td></tr></div>
+<div class="card"><tr><td>Crumb &amp; Co demo</td><td>https://redoxwork.github.io/nightlight/demo-site/</td><td>broken-internal-link</td><td>broken internal link</td></tr></div>
+<div class="card"><tr><td>Crumb &amp; Co demo</td><td>https://redoxwork.github.io/nightlight/demo-site/</td><td>color-contrast</td><td>low colour contrast set in CSS</td></tr></div>
+<div class="card"><tr><td>Crumb &amp; Co demo</td><td>https://redoxwork.github.io/nightlight/demo-site/contact.html</td><td>document-title</td><td>missing document title</td></tr></div>
+<div class="card"><tr><td>Crumb &amp; Co demo</td><td>https://redoxwork.github.io/nightlight/demo-site/about.html</td><td>html-has-lang</td><td>missing html lang</td></tr></tbody></table></section></div>
+<div class="card"><section><h2>Fixes rejected</h2><p class="empty">No fixes were rejected.</p></section></div>
+<div class="card"><section><h2>Fixes blocked</h2><p class="empty">No fixes were blocked.</p></section></div>
+<div class="card"><section><h2>Needs human</h2><table><thead><tr><th>Site</th><th>Page</th><th>Rule</th><th>Detail</th></tr></thead><tbody><tr><td>Redox portfolio</td><td>https://redoxwork.github.io/</td><td>broken-external-link</td><td>broken external link needs human verification</td></tr></div>
+<div class="card"><tr><td>Redox portfolio</td><td>https://redoxwork.github.io/</td><td>heading-order</td><td>rule &quot;heading-order&quot; is not on the safe-fix allowlist</td></tr></tbody></table></section></div>
+</main>
+<footer>Nightlight | model openrouter:deepseek/deepseek-v4.1-flash-1214 | completed 2026-12-22T08:22:09.880Z</footer>
+</body>
+</html>
