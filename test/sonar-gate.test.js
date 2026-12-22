@@ -14,8 +14,10 @@ import {
   readSonarProjectKey,
   runSonarGate,
   selectSonarRun,
+  sonarAnalysesUrl,
   sonarConditionsText,
   sonarDashboardUrl,
+  sonarGateDashboardUrl,
   sonarQualityGateUrl,
   sonarSkipReason
 } from "../src/sonar-gate.js";
@@ -116,11 +118,27 @@ test("SonarQube config helpers parse the project key and build URLs", () => {
     assert.equal(readSonarProjectKey(unreadableDir, {}), null);
     assert.equal(
       sonarDashboardUrl("Redoxwork_nightlight", "nightlight/demo"),
-      "https://sonarcloud.io/summary/new_code?id=Redoxwork_nightlight&branch=nightlight/demo"
+      "https://sonarcloud.io/summary/new_code?id=Redoxwork_nightlight&branch=nightlight%2Fdemo"
     );
     assert.equal(
       sonarQualityGateUrl("Redoxwork_nightlight", "nightlight/demo"),
-      "https://sonarcloud.io/api/qualitygates/project_status?projectKey=Redoxwork_nightlight&branch=nightlight/demo"
+      "https://sonarcloud.io/api/qualitygates/project_status?projectKey=Redoxwork_nightlight&branch=nightlight%2Fdemo"
+    );
+    assert.equal(
+      sonarQualityGateUrl("Redoxwork nightlight", "nightlight/a b"),
+      "https://sonarcloud.io/api/qualitygates/project_status?projectKey=Redoxwork%20nightlight&branch=nightlight%2Fa%20b"
+    );
+    assert.equal(
+      sonarQualityGateUrl("Redoxwork nightlight", null),
+      "https://sonarcloud.io/api/qualitygates/project_status?projectKey=Redoxwork%20nightlight"
+    );
+    assert.equal(
+      sonarGateDashboardUrl("Redoxwork nightlight"),
+      "https://sonarcloud.io/summary/overall?id=Redoxwork%20nightlight"
+    );
+    assert.equal(
+      sonarAnalysesUrl("Redoxwork & nightlight"),
+      "https://sonarcloud.io/api/project_analyses/search?project=Redoxwork%20%26%20nightlight&ps=1"
     );
     assert.equal(sonarConditionsText([]), "quality gate failed");
     assert.equal(
@@ -136,6 +154,177 @@ test("SonarQube config helpers parse the project key and build URLs", () => {
       sonarSkipReason({ site: { pushed: true, prUrl: "https://example.com/pr/1" }, env: { GH_TOKEN: "token" } }),
       null
     );
+  } finally {
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});
+
+test("gate project mode waits for a matching analysis SHA and reads the gate without a branch", async () => {
+  const rootDir = tempDir("nightlight-sonar-gate-project-");
+  try {
+    const branch = "nightlight/demo-2026-12-21";
+    const repoDir = initBranchRepo(rootDir, branch);
+    const commit = branchHeadCommit(repoDir, branch);
+    assert.ok(commit);
+    const callsPath = join(rootDir, "gh-calls.txt");
+    const ghPath = writeFakeGh(
+      rootDir,
+      `if [ "$1" = "workflow" ] && [ "$2" = "run" ]; then
+  exit 0
+fi
+${completedRunsBody()}
+if [ "$1" = "pr" ] && [ "$2" = "ready" ]; then
+  exit 0
+fi
+if [ "$1" = "pr" ] && [ "$2" = "comment" ]; then
+  exit 0
+fi`
+    );
+    const fetchCalls = [];
+    const fakeFetch = async (url, options) => {
+      fetchCalls.push({ url, options });
+      if (url.startsWith("https://sonarcloud.io/api/project_analyses/search?")) {
+        return jsonResponse(200, { analyses: [{ key: "analysis-1", projectVersion: commit }] });
+      }
+      if (url.startsWith("https://sonarcloud.io/api/qualitygates/project_status?")) {
+        return jsonResponse(200, { projectStatus: { status: "OK", conditions: [] } });
+      }
+      return jsonResponse(404, {});
+    };
+    const result = await runSonarGate({
+      site: { slug: "demo", name: "Demo", mode: "fix", pushed: true, prUrl: "https://github.com/example/site/pull/7", branch },
+      rootDir,
+      dir: repoDir,
+      branch,
+      env: {
+        GH_TOKEN: "gh-token",
+        GH_BIN: ghPath,
+        GH_CALLS: callsPath,
+        SONAR_TOKEN: "sonar-token",
+        SONAR_GATE_PROJECT_KEY: "Redoxwork_nightlight_gate"
+      },
+      now: fixedNow,
+      pollIntervalMs: 0,
+      timeoutMinutes: 1,
+      fetchImpl: fakeFetch
+    });
+    assert.equal(result.status, "passed");
+    assert.equal(result.dashboardUrl, "https://sonarcloud.io/summary/overall?id=Redoxwork_nightlight_gate");
+    assert.equal(fetchCalls.length, 2);
+    assert.equal(
+      fetchCalls[0].url,
+      "https://sonarcloud.io/api/project_analyses/search?project=Redoxwork_nightlight_gate&ps=1"
+    );
+    assert.equal(
+      fetchCalls[1].url,
+      "https://sonarcloud.io/api/qualitygates/project_status?projectKey=Redoxwork_nightlight_gate"
+    );
+    assert.equal(fetchCalls[0].options.headers.Authorization, "Bearer sonar-token");
+    assert.equal(loadSonarGateLedger(rootDir).sites.demo.status, "passed");
+  } finally {
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});
+
+test("gate project mode keeps polling on a mismatched analysis SHA and times out to unknown", async () => {
+  const rootDir = tempDir("nightlight-sonar-gate-sha-");
+  try {
+    const branch = "nightlight/demo-2026-12-21";
+    const repoDir = initBranchRepo(rootDir, branch);
+    const callsPath = join(rootDir, "gh-calls.txt");
+    const ghPath = writeFakeGh(
+      rootDir,
+      `if [ "$1" = "workflow" ] && [ "$2" = "run" ]; then
+  exit 0
+fi
+${completedRunsBody()}
+if [ "$1" = "pr" ] && [ "$2" = "comment" ]; then
+  exit 0
+fi`
+    );
+    let clock = Date.parse("2026-12-21T01:00:00.000Z");
+    let analysisCalls = 0;
+    let gateCalls = 0;
+    const result = await runSonarGate({
+      site: { slug: "demo", name: "Demo", mode: "fix", pushed: true, prUrl: "https://github.com/example/site/pull/7", branch },
+      rootDir,
+      dir: repoDir,
+      branch,
+      env: {
+        GH_TOKEN: "gh-token",
+        GH_BIN: ghPath,
+        GH_CALLS: callsPath,
+        SONAR_GATE_PROJECT_KEY: "Redoxwork_nightlight_gate"
+      },
+      now: () => new Date(clock),
+      sleep: async () => {
+        clock += 30_000;
+      },
+      pollIntervalMs: 10_000,
+      timeoutMinutes: 1,
+      fetchImpl: async (url) => {
+        if (url.includes("/api/project_analyses/search")) {
+          analysisCalls += 1;
+          return jsonResponse(200, { analyses: [{ projectVersion: "0000000000000000000000000000000000000000" }] });
+        }
+        gateCalls += 1;
+        return jsonResponse(200, { projectStatus: { status: "OK", conditions: [] } });
+      }
+    });
+    assert.equal(result.status, "unknown");
+    assert.match(result.reason, /timed out waiting for SonarQube analysis/);
+    assert.ok(analysisCalls >= 2);
+    assert.equal(gateCalls, 0);
+    assert.equal(result.dashboardUrl, "https://sonarcloud.io/summary/overall?id=Redoxwork_nightlight_gate");
+    assert.equal(loadSonarGateLedger(rootDir).sites.demo.status, "unknown");
+  } finally {
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});
+
+test("a NONE projectStatus is unknown with no quality gate computed", async () => {
+  const rootDir = tempDir("nightlight-sonar-none-");
+  try {
+    const branch = "nightlight/demo-2026-12-21";
+    const repoDir = initBranchRepo(rootDir, branch);
+    const callsPath = join(rootDir, "gh-calls.txt");
+    const ghPath = writeFakeGh(
+      rootDir,
+      `if [ "$1" = "workflow" ] && [ "$2" = "run" ]; then
+  exit 0
+fi
+${completedRunsBody()}
+if [ "$1" = "pr" ] && [ "$2" = "comment" ]; then
+  exit 0
+fi`
+    );
+    const result = await runSonarGate({
+      site: { slug: "demo", name: "Demo", mode: "fix", pushed: true, prUrl: "https://github.com/example/site/pull/7", branch },
+      rootDir,
+      dir: repoDir,
+      branch,
+      env: { GH_TOKEN: "gh-token", GH_BIN: ghPath, GH_CALLS: callsPath, SONAR_PROJECT_KEY: "Redoxwork_nightlight" },
+      now: fixedNow,
+      pollIntervalMs: 0,
+      timeoutMinutes: 1,
+      fetchImpl: async () => jsonResponse(200, { projectStatus: { status: "NONE" } })
+    });
+    assert.equal(result.status, "unknown");
+    assert.equal(result.reason, "no quality gate computed");
+    assert.equal(
+      result.dashboardUrl,
+      "https://sonarcloud.io/summary/new_code?id=Redoxwork_nightlight&branch=nightlight%2Fdemo-2026-12-21"
+    );
+    assert.equal(loadSonarGateLedger(rootDir).sites.demo.status, "unknown");
+
+    const direct = await fetchSonarQualityGate({
+      projectKey: "key",
+      branch: "nightlight/demo",
+      fetchImpl: async () => jsonResponse(200, { projectStatus: { status: "NONE" } })
+    });
+    assert.equal(direct.ok, true);
+    assert.equal(direct.status, "unknown");
+    assert.equal(direct.reason, "no quality gate computed");
   } finally {
     rmSync(rootDir, { recursive: true, force: true });
   }
@@ -266,14 +455,14 @@ fi`
     assert.equal(result.runUrl, "https://github.com/example/site/actions/runs/42");
     assert.equal(
       result.dashboardUrl,
-      "https://sonarcloud.io/summary/new_code?id=Redoxwork_nightlight&branch=nightlight/demo-2026-12-21"
+      "https://sonarcloud.io/summary/new_code?id=Redoxwork_nightlight&branch=nightlight%2Fdemo-2026-12-21"
     );
     assert.deepEqual(result.conditions, []);
     assert.equal(result.reason, null);
     assert.equal(fetchCalls.length, 1);
     assert.equal(
       fetchCalls[0].url,
-      "https://sonarcloud.io/api/qualitygates/project_status?projectKey=Redoxwork_nightlight&branch=nightlight/demo-2026-12-21"
+      "https://sonarcloud.io/api/qualitygates/project_status?projectKey=Redoxwork_nightlight&branch=nightlight%2Fdemo-2026-12-21"
     );
     assert.equal(fetchCalls[0].options.headers.Authorization, "Bearer sonar-token");
     const calls = readCalls(callsPath);
@@ -345,12 +534,12 @@ fi`
     assert.equal(result.status, "failed");
     assert.deepEqual(result.conditions, [{ metricKey: "bugs", actualValue: "2", errorThreshold: "0" }]);
     assert.equal(result.reason, "SonarQube quality gate failed: bugs (actual 2, threshold 0)");
-    assert.equal(result.dashboardUrl, "https://sonarcloud.io/summary/new_code?id=Redoxwork_nightlight&branch=nightlight/demo-2026-12-21");
+    assert.equal(result.dashboardUrl, "https://sonarcloud.io/summary/new_code?id=Redoxwork_nightlight&branch=nightlight%2Fdemo-2026-12-21");
     const calls = readCalls(callsPath);
     const callsText = readCallsText(callsPath);
     assert.equal(calls.some((line) => line.startsWith("pr ready")), false);
     assert.ok(calls.some((line) => line.startsWith("pr comment")));
-    assert.match(callsText, /SonarQube quality gate failed on this branch: https:\/\/sonarcloud\.io\/summary\/new_code\?id=Redoxwork_nightlight&branch=nightlight\/demo-2026-12-21/);
+    assert.match(callsText, /SonarQube quality gate failed on this branch: https:\/\/sonarcloud\.io\/summary\/new_code\?id=Redoxwork_nightlight&branch=nightlight%2Fdemo-2026-12-21/);
     assert.match(callsText, /bugs: actual 2, threshold 0/);
     assert.equal(loadSonarGateLedger(rootDir).sites.demo.status, "failed");
   } finally {
@@ -846,7 +1035,7 @@ test("runner sonar step logs under gatekeeper, drafts the PR and marks it ready 
     const markdown = readFileSync(join(rootDir, "runs", result.runId, "MORNING_REPORT.md"), "utf8");
     assert.match(markdown, /## SonarQube gate/);
     assert.match(markdown, /Example Site: passed/);
-    assert.match(markdown, /sonarcloud\.io\/summary\/new_code\?id=Redoxwork_nightlight&branch=nightlight\/example-site-2026-12-21/);
+    assert.match(markdown, /sonarcloud\.io\/summary\/new_code\?id=Redoxwork_nightlight&branch=nightlight%2Fexample-site-2026-12-21/);
     assert.match(markdown, /Actions run: https:\/\/github\.com\/example\/site\/actions\/runs\/42/);
     assert.match(markdown, /SonarQube gates: 1 passed, 0 failed/);
     const html = readFileSync(join(rootDir, "runs", result.runId, "MORNING_REPORT.html"), "utf8");

@@ -91,11 +91,25 @@ export function readSonarProjectKey(rootDir, env = process.env) {
 }
 
 export function sonarDashboardUrl(projectKey, branch) {
-  return `https://sonarcloud.io/summary/new_code?id=${projectKey ?? ""}&branch=${branch ?? ""}`;
+  const encodedKey = encodeURIComponent(projectKey ?? "");
+  const encodedBranch = encodeURIComponent(branch ?? "");
+  return `https://sonarcloud.io/summary/new_code?id=${encodedKey}&branch=${encodedBranch}`;
+}
+
+export function sonarGateDashboardUrl(gateProjectKey) {
+  return `https://sonarcloud.io/summary/overall?id=${encodeURIComponent(gateProjectKey ?? "")}`;
 }
 
 export function sonarQualityGateUrl(projectKey, branch) {
-  return `https://sonarcloud.io/api/qualitygates/project_status?projectKey=${projectKey}&branch=${branch}`;
+  const encodedKey = encodeURIComponent(projectKey ?? "");
+  if (branch === undefined || branch === null) {
+    return `https://sonarcloud.io/api/qualitygates/project_status?projectKey=${encodedKey}`;
+  }
+  return `https://sonarcloud.io/api/qualitygates/project_status?projectKey=${encodedKey}&branch=${encodeURIComponent(branch)}`;
+}
+
+export function sonarAnalysesUrl(projectKey) {
+  return `https://sonarcloud.io/api/project_analyses/search?project=${encodeURIComponent(projectKey ?? "")}&ps=1`;
 }
 
 export function sonarConditionsText(conditions = []) {
@@ -207,19 +221,55 @@ function failingConditions(raw) {
   return failing;
 }
 
-export async function fetchSonarQualityGate({
+function sonarHeaders(token) {
+  const headers = { Accept: "application/json" };
+  const cleanedToken = String(token ?? "").trim();
+  if (cleanedToken) headers.Authorization = `Bearer ${cleanedToken}`;
+  return headers;
+}
+
+export async function fetchSonarProjectAnalysis({
   projectKey,
-  branch,
   token,
   fetchImpl = globalThis.fetch
 } = {}) {
   if (!projectKey) return { ok: false, reason: "sonar.projectKey is not configured" };
   if (typeof fetchImpl !== "function") return { ok: false, reason: "fetch is not available" };
-  const headers = { Accept: "application/json" };
-  const cleanedToken = String(token ?? "").trim();
-  if (cleanedToken) headers.Authorization = `Bearer ${cleanedToken}`;
   try {
-    const response = await fetchImpl(sonarQualityGateUrl(projectKey, branch), { headers });
+    const response = await fetchImpl(sonarAnalysesUrl(projectKey), { headers: sonarHeaders(token) });
+    if (!response?.ok) {
+      return { ok: false, reason: `SonarQube API returned HTTP ${response?.status ?? "error"}` };
+    }
+    const payload = await response.json();
+    const analyses = payload?.analyses;
+    if (!Array.isArray(analyses)) {
+      return { ok: false, reason: "SonarQube API response is missing analyses" };
+    }
+    const newest = analyses[0] ?? null;
+    return {
+      ok: true,
+      reason: null,
+      projectVersion: newest?.projectVersion ?? null,
+      analysis: newest
+    };
+  } catch (err) {
+    return { ok: false, reason: `SonarQube API error: ${cleanErrorMessage(err?.message ?? String(err), 500)}` };
+  }
+}
+
+export async function fetchSonarQualityGate({
+  projectKey,
+  gateProjectKey = null,
+  branch,
+  token,
+  fetchImpl = globalThis.fetch
+} = {}) {
+  const targetKey = gateProjectKey ?? projectKey;
+  if (!targetKey) return { ok: false, reason: "sonar.projectKey is not configured" };
+  if (typeof fetchImpl !== "function") return { ok: false, reason: "fetch is not available" };
+  try {
+    const targetBranch = gateProjectKey ? null : branch;
+    const response = await fetchImpl(sonarQualityGateUrl(targetKey, targetBranch), { headers: sonarHeaders(token) });
     if (!response?.ok) {
       return { ok: false, reason: `SonarQube API returned HTTP ${response?.status ?? "error"}` };
     }
@@ -228,12 +278,22 @@ export async function fetchSonarQualityGate({
     if (!projectStatus || typeof projectStatus !== "object") {
       return { ok: false, reason: "SonarQube API response is missing projectStatus" };
     }
-    const passed = projectStatus.status === "OK" || projectStatus.status === "PASSED";
+    const status = projectStatus.status ?? null;
+    if (status === "NONE") {
+      return {
+        ok: true,
+        reason: "no quality gate computed",
+        status: "unknown",
+        projectStatus: status,
+        conditions: []
+      };
+    }
+    const passed = status === "OK" || status === "PASSED";
     return {
       ok: true,
       reason: null,
       status: passed ? "passed" : "failed",
-      projectStatus: projectStatus.status ?? null,
+      projectStatus: status,
       conditions: failingConditions(projectStatus.conditions)
     };
   } catch (err) {
@@ -356,6 +416,33 @@ async function waitForSonarRun({ dir, branch, env, startedAt, now, sleep, pollIn
   }
 }
 
+async function waitForSonarAnalysis({
+  gateProjectKey,
+  commit,
+  token,
+  fetchImpl,
+  now,
+  sleep,
+  pollIntervalMs,
+  totalTimeoutMs
+}) {
+  const deadline = now().getTime() + totalTimeoutMs;
+  for (;;) {
+    const analysis = await fetchSonarProjectAnalysis({ projectKey: gateProjectKey, token, fetchImpl });
+    if (!analysis.ok) return { ok: false, reason: analysis.reason };
+    if (analysis.projectVersion && commit && analysis.projectVersion === commit) {
+      return { ok: true, reason: null };
+    }
+    if (now().getTime() >= deadline) {
+      return {
+        ok: false,
+        reason: `timed out waiting for SonarQube analysis of commit ${commit ?? "unknown"} in ${gateProjectKey}`
+      };
+    }
+    await sleep(pollIntervalMs);
+  }
+}
+
 async function runSonarGateForSite(input) {
   const {
     site = {},
@@ -373,8 +460,13 @@ async function runSonarGateForSite(input) {
     commit: commitOption = null
   } = input;
   const fetchImpl = input.fetchImpl ?? input.fetch ?? input.sonarFetch ?? globalThis.fetch;
+  const gateProjectKey = String(env?.SONAR_GATE_PROJECT_KEY ?? "").trim() || null;
   const projectKey = readSonarProjectKey(rootDir, env);
-  const dashboardUrl = projectKey ? sonarDashboardUrl(projectKey, branch) : null;
+  const dashboardUrl = gateProjectKey
+    ? sonarGateDashboardUrl(gateProjectKey)
+    : projectKey
+      ? sonarDashboardUrl(projectKey, branch)
+      : null;
   const commit = commitOption ?? branchHeadCommit(dir, branch);
   const ledger = rootDir ? loadSonarGateLedger(rootDir) : { sites: {} };
   const key = site.slug ?? branch ?? "site";
@@ -411,7 +503,7 @@ async function runSonarGateForSite(input) {
     persistEntry(rootDir, ledger, key, entry, now);
     return result;
   };
-  if (!projectKey) return finishUnknown("sonar.projectKey is not configured");
+  if (!gateProjectKey && !projectKey) return finishUnknown("sonar.projectKey is not configured");
   if (!entry) {
     entry = {
       branch,
@@ -442,13 +534,29 @@ async function runSonarGateForSite(input) {
   });
   if (!polled.ok) return finishUnknown(polled.reason, polled.run?.url ?? null);
   const runUrl = polled.run.url ?? null;
+  if (gateProjectKey) {
+    if (!commit) return finishUnknown("could not determine branch head commit", runUrl);
+    const analysis = await waitForSonarAnalysis({
+      gateProjectKey,
+      commit,
+      token: env.SONAR_TOKEN,
+      fetchImpl,
+      now,
+      sleep,
+      pollIntervalMs,
+      totalTimeoutMs
+    });
+    if (!analysis.ok) return finishUnknown(analysis.reason, runUrl);
+  }
   const gate = await fetchSonarQualityGate({
     projectKey,
+    gateProjectKey,
     branch,
     token: env.SONAR_TOKEN,
     fetchImpl
   });
   if (!gate.ok) return finishUnknown(gate.reason, runUrl);
+  if (gate.status === "unknown") return finishUnknown(gate.reason ?? "no quality gate computed", runUrl);
   const result =
     gate.status === "passed"
       ? applyPassed({ site, dir, branch, env, dashboardUrl, runUrl, gh })
