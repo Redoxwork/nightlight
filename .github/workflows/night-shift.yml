@@ -48,6 +48,7 @@ env:
   HOURS: ${{ inputs.hours_per_shift || '3.25' }}
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+  SONAR_GATE_PROJECT_KEY: Redoxwork_nightlight_gate
 
 jobs:
   first-shift:
