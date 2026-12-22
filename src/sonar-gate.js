@@ -424,14 +424,28 @@ async function waitForSonarAnalysis({
   now,
   sleep,
   pollIntervalMs,
-  totalTimeoutMs
+  totalTimeoutMs,
+  maxPolls = null
 }) {
   const deadline = now().getTime() + totalTimeoutMs;
+  let polls = 0;
   for (;;) {
+    polls += 1;
     const analysis = await fetchSonarProjectAnalysis({ projectKey: gateProjectKey, token, fetchImpl });
     if (!analysis.ok) return { ok: false, reason: analysis.reason };
     if (analysis.projectVersion && commit && analysis.projectVersion === commit) {
       return { ok: true, reason: null };
+    }
+    if (maxPolls !== null) {
+      if (polls >= maxPolls) {
+        return {
+          ok: false,
+          noAnalysis: true,
+          reason: `no SonarQube analysis for commit ${commit ?? "unknown"} appeared after ${polls} polls`
+        };
+      }
+      await sleep(pollIntervalMs);
+      continue;
     }
     if (now().getTime() >= deadline) {
       return {
@@ -503,6 +517,25 @@ async function runSonarGateForSite(input) {
     persistEntry(rootDir, ledger, key, entry, now);
     return result;
   };
+  const finishFailedRun = (reason, runUrl = null) => {
+    const result = {
+      status: "failed",
+      runUrl: runUrl ?? null,
+      dashboardUrl: dashboardUrl ?? null,
+      conditions: [],
+      reason
+    };
+    entry = {
+      ...(entry ?? { branch, commit, startedAt: now().toISOString() }),
+      status: "failed",
+      runUrl: result.runUrl,
+      dashboardUrl: result.dashboardUrl,
+      conditions: [],
+      reason
+    };
+    persistEntry(rootDir, ledger, key, entry, now);
+    return result;
+  };
   if (!gateProjectKey && !projectKey) return finishUnknown("sonar.projectKey is not configured");
   if (!entry) {
     entry = {
@@ -534,19 +567,34 @@ async function runSonarGateForSite(input) {
   });
   if (!polled.ok) return finishUnknown(polled.reason, polled.run?.url ?? null);
   const runUrl = polled.run.url ?? null;
-  if (gateProjectKey) {
-    if (!commit) return finishUnknown("could not determine branch head commit", runUrl);
+  const conclusion = String(polled.run?.conclusion ?? "").trim().toLowerCase();
+  if (conclusion === "cancelled" || conclusion === "canceled" || conclusion === "skipped") {
+    const label = conclusion === "skipped" ? "skipped" : "cancelled";
+    return finishUnknown(`SonarQube scan run ${label}${runUrl ? `: ${runUrl}` : ""}`, runUrl);
+  }
+  const runFailed = Boolean(conclusion) && conclusion !== "success";
+  if (gateProjectKey || runFailed) {
+    if (!commit) {
+      if (runFailed) return finishFailedRun(`SonarQube scan run failed${runUrl ? `: ${runUrl}` : ""}`, runUrl);
+      return finishUnknown("could not determine branch head commit", runUrl);
+    }
     const analysis = await waitForSonarAnalysis({
-      gateProjectKey,
+      gateProjectKey: gateProjectKey ?? projectKey,
       commit,
       token: env.SONAR_TOKEN,
       fetchImpl,
       now,
       sleep,
       pollIntervalMs,
-      totalTimeoutMs
+      totalTimeoutMs,
+      maxPolls: runFailed ? 2 : null
     });
-    if (!analysis.ok) return finishUnknown(analysis.reason, runUrl);
+    if (!analysis.ok) {
+      if (runFailed && analysis.noAnalysis) {
+        return finishFailedRun(`SonarQube scan run failed${runUrl ? `: ${runUrl}` : ""}`, runUrl);
+      }
+      return finishUnknown(analysis.reason, runUrl);
+    }
   }
   const gate = await fetchSonarQualityGate({
     projectKey,

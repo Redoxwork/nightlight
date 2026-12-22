@@ -777,6 +777,195 @@ test("runSonarGate polls until the run completes and times out when no run start
   }
 });
 
+test("a failed sonar workflow run with no matching analysis fails after two polls", async () => {
+  const rootDir = tempDir("nightlight-sonar-run-failed-");
+  try {
+    const branch = "nightlight/demo-2026-12-21";
+    const repoDir = initBranchRepo(rootDir, branch);
+    const callsPath = join(rootDir, "gh-calls.txt");
+    const runUrl = "https://github.com/example/site/actions/runs/77";
+    const ghPath = writeFakeGh(
+      rootDir,
+      `if [ "$1" = "workflow" ] && [ "$2" = "run" ]; then
+  exit 0
+fi
+if [ "$1" = "run" ] && [ "$2" = "list" ]; then
+  echo '[{"databaseId":77,"status":"completed","conclusion":"failure","createdAt":"2026-12-21T01:00:05.000Z","url":"${runUrl}"}]'
+  exit 0
+fi
+if [ "$1" = "pr" ]; then
+  exit 0
+fi`
+    );
+    let clock = Date.parse("2026-12-21T01:00:00.000Z");
+    let analysisCalls = 0;
+    let gateCalls = 0;
+    const result = await runSonarGate({
+      site: { slug: "demo", name: "Demo", mode: "fix", pushed: true, prUrl: "https://github.com/example/site/pull/7", branch },
+      rootDir,
+      dir: repoDir,
+      branch,
+      env: {
+        GH_TOKEN: "gh-token",
+        GH_BIN: ghPath,
+        GH_CALLS: callsPath,
+        SONAR_GATE_PROJECT_KEY: "Redoxwork_nightlight_gate"
+      },
+      now: () => new Date(clock),
+      sleep: async () => {
+        clock += 30_000;
+      },
+      pollIntervalMs: 10_000,
+      timeoutMinutes: 1,
+      fetchImpl: async (url) => {
+        if (url.includes("/api/project_analyses/search")) {
+          analysisCalls += 1;
+          return jsonResponse(200, { analyses: [{ projectVersion: "0000000000000000000000000000000000000000" }] });
+        }
+        gateCalls += 1;
+        return jsonResponse(200, { projectStatus: { status: "OK", conditions: [] } });
+      }
+    });
+    assert.equal(result.status, "failed");
+    assert.equal(result.reason, `SonarQube scan run failed: ${runUrl}`);
+    assert.equal(result.runUrl, runUrl);
+    assert.equal(analysisCalls, 2);
+    assert.equal(gateCalls, 0);
+    assert.equal(loadSonarGateLedger(rootDir).sites.demo.status, "failed");
+    assert.equal(
+      readCalls(callsPath).some((line) => line.startsWith("pr ready")),
+      false
+    );
+  } finally {
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});
+
+test("a failed sonar workflow run whose analysis appears uses the gate status", async () => {
+  const rootDir = tempDir("nightlight-sonar-run-failed-analysis-");
+  try {
+    const branch = "nightlight/demo-2026-12-21";
+    const repoDir = initBranchRepo(rootDir, branch);
+    const commit = branchHeadCommit(repoDir, branch);
+    assert.ok(commit);
+    const callsPath = join(rootDir, "gh-calls.txt");
+    const runUrl = "https://github.com/example/site/actions/runs/78";
+    const ghPath = writeFakeGh(
+      rootDir,
+      `if [ "$1" = "workflow" ] && [ "$2" = "run" ]; then
+  exit 0
+fi
+if [ "$1" = "run" ] && [ "$2" = "list" ]; then
+  echo '[{"databaseId":78,"status":"completed","conclusion":"failure","createdAt":"2026-12-21T01:00:05.000Z","url":"${runUrl}"}]'
+  exit 0
+fi
+if [ "$1" = "pr" ]; then
+  exit 0
+fi`
+    );
+    let clock = Date.parse("2026-12-21T01:00:00.000Z");
+    let analysisCalls = 0;
+    let gateCalls = 0;
+    const result = await runSonarGate({
+      site: { slug: "demo", name: "Demo", mode: "fix", pushed: true, prUrl: "https://github.com/example/site/pull/7", branch },
+      rootDir,
+      dir: repoDir,
+      branch,
+      env: {
+        GH_TOKEN: "gh-token",
+        GH_BIN: ghPath,
+        GH_CALLS: callsPath,
+        SONAR_GATE_PROJECT_KEY: "Redoxwork_nightlight_gate"
+      },
+      now: () => new Date(clock),
+      sleep: async () => {
+        clock += 30_000;
+      },
+      pollIntervalMs: 10_000,
+      timeoutMinutes: 1,
+      fetchImpl: async (url) => {
+        if (url.includes("/api/project_analyses/search")) {
+          analysisCalls += 1;
+          return jsonResponse(200, {
+            analyses: [{ projectVersion: analysisCalls >= 2 ? commit : "0000000000000000000000000000000000000000" }]
+          });
+        }
+        gateCalls += 1;
+        return jsonResponse(200, {
+          projectStatus: {
+            status: "ERROR",
+            conditions: [{ metricKey: "bugs", actualValue: "2", errorThreshold: "0", status: "ERROR" }]
+          }
+        });
+      }
+    });
+    assert.equal(result.status, "failed");
+    assert.equal(result.reason, "SonarQube quality gate failed: bugs (actual 2, threshold 0)");
+    assert.equal(result.runUrl, runUrl);
+    assert.equal(analysisCalls, 2);
+    assert.equal(gateCalls, 1);
+    assert.equal(loadSonarGateLedger(rootDir).sites.demo.status, "failed");
+  } finally {
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});
+
+test("cancelled and skipped sonar workflow runs give unknown with the run URL", async () => {
+  for (const conclusion of ["cancelled", "skipped"]) {
+    const rootDir = tempDir(`nightlight-sonar-${conclusion}-`);
+    try {
+      const runUrl = `https://github.com/example/site/actions/runs/${conclusion}`;
+      let fetchCalls = 0;
+      const gh = (args) => {
+        if (args[0] === "workflow") return { ok: true };
+        if (args[0] === "run" && args[1] === "list") {
+          return {
+            ok: true,
+            stdout: JSON.stringify([
+              {
+                databaseId: 5,
+                status: "completed",
+                conclusion,
+                createdAt: "2026-12-21T01:00:05.000Z",
+                url: runUrl
+              }
+            ])
+          };
+        }
+        if (args[0] === "pr") return { ok: true };
+        return { ok: false, reason: "unexpected gh command" };
+      };
+      const result = await runSonarGate({
+        site: {
+          slug: "cancel",
+          name: "Cancel",
+          mode: "fix",
+          pushed: true,
+          prUrl: "https://example.com/pr/1",
+          branch: "nightlight/cancel"
+        },
+        rootDir,
+        branch: "nightlight/cancel",
+        env: { GH_TOKEN: "token", SONAR_PROJECT_KEY: "key" },
+        now: fixedNow,
+        pollIntervalMs: 0,
+        timeoutMinutes: 1,
+        fetchImpl: async () => {
+          fetchCalls += 1;
+          return jsonResponse(200, { projectStatus: { status: "OK", conditions: [] } });
+        },
+        gh
+      });
+      assert.equal(result.status, "unknown");
+      assert.equal(result.runUrl, runUrl);
+      assert.equal(fetchCalls, 0);
+      assert.match(result.reason, new RegExp(conclusion));
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  }
+});
+
 test("runSonarGate converts unexpected errors to unknown and tolerates a malformed ledger", async () => {
   const rootDir = tempDir("nightlight-sonar-error-");
   try {

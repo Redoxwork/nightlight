@@ -1,0 +1,30 @@
+tirion: session sess_f6596377916e2cd4
+tool: read_slice
+tool: glob, test/*sonar*
+tool: shell, wc -l test/sonar-gate.test.js && grep -n "waitForSonar\|poll\|failed\|cancelled\|completed\|conclusion\|workflow run\|listSonarRuns\|selectSonarRun" test/sonar-gate.test.js | head -80
+tool: read_slice, test/sonar-gate.test.js
+tool: read_slice
+tool: shell, grep -n 'conclusion' test/sonar-gate.test.js
+tool: apply_patch, src/sonar-gate.js
+tool: read_slice, src/sonar-gate.js
+tool: read_slice, test/sonar-gate.test.js
+tool: shell, sed -n '778,782p' test/sonar-gate.test.js | cat -A
+tool: apply_patch, test/sonar-gate.test.js
+tool: shell, npm run lint && node --test test/sonar-gate.test.js
+tool: shell, npm run coverage
+Implemented the SonarQube run-conclusion handling in `src/sonar-gate.js`:
+
+- Completed runs now inspect `conclusion`.
+- Non-success conclusions poll for a matching analysis at most 2 times; if none appears, return `failed` with reason `SonarQube scan run failed: <run url>` and keep the PR draft.
+- If matching analysis appears, the existing quality-gate status is used.
+- `cancelled`, `canceled`, and `skipped` runs return `unknown` with the run URL.
+- Successful and missing conclusions preserve existing behavior.
+
+Added tests in `test/sonar-gate.test.js` covering the failed-run 2-poll cutoff, failed-run analysis arrival, and cancelled/skipped runs.
+
+Verified:
+- `npm run lint` passed.
+- `npm run coverage` passed (exit code 0).
+
+No `.github/` files were edited and no commits were created.
+tirion: completed in 1m 14s, 13 tool calls, 3 files, deepseek/deepseek-v4.1-flash-1214, 379,085 input and 14,701 output tokens, $0.01, session sess_f6596377916e2cd4
