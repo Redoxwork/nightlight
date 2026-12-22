@@ -1,0 +1,15 @@
+{
+  "cycleInProgress": null,
+  "cyclesCompleted": 6,
+  "keptFingerprints": [
+    "crumb-co-demo|https://redoxwork.github.io/nightlight/demo-site/|broken-internal-link|https://redoxwork.github.io/nightlight/demo-site/menu.html",
+    "crumb-co-demo|https://redoxwork.github.io/nightlight/demo-site/|color-contrast|.opening-note",
+    "crumb-co-demo|https://redoxwork.github.io/nightlight/demo-site/|image-alt|.brand-mark",
+    "crumb-co-demo|https://redoxwork.github.io/nightlight/demo-site/|image-alt|.hero-photo",
+    "crumb-co-demo|https://redoxwork.github.io/nightlight/demo-site/about.html|html-has-lang|html",
+    "crumb-co-demo|https://redoxwork.github.io/nightlight/demo-site/about.html|image-alt|.portrait",
+    "crumb-co-demo|https://redoxwork.github.io/nightlight/demo-site/contact.html|document-title|html",
+    "crumb-co-demo|https://redoxwork.github.io/nightlight/demo-site/contact.html|label|#name"
+  ],
+  "startedAt": "2026-12-22T11:44:36.479Z"
+}
