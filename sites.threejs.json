@@ -1,0 +1,13 @@
+{
+  "sites": [
+    {
+      "name": "three.js examples",
+      "url": "https://threejs.org/examples/",
+      "repo": "https://github.com/Redoxwork/nightlight.git",
+      "subdir": "real-sites/threejs-examples",
+      "mode": "fix",
+      "maxPages": 1,
+      "partialCopy": true
+    }
+  ]
+}

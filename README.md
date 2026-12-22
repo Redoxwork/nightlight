@@ -16,7 +16,7 @@ It never fakes a fix: a change only stays if the re-check proves the problem is 
 | **Who built Nightlight** | Tirion, across 10 headless build sessions ([prompts](docs/tirion-prompts/), [session logs](docs/tirion-sessions/)) |
 | **Quality gate** | SonarQube Cloud, passing on `main` (0 bugs, 0 vulnerabilities, 0 code smells); fix PRs stay drafts until their gate passes |
 | **Unattended run** | 6.5 hours on GitHub Actions across two machines, with the second resuming the first one's saved state ([run logs](runs/)) |
-| **Result on the demo site** | Grade D (55) to A (100), 8 verified fixes in one pull request |
+| **Result on the demo site** | Grade D (68) to A (100), 8 verified fixes in one pull request |
 | **Tests** | 140 passing, about 95% line coverage |
 
 ## How Tirion and Omega work together

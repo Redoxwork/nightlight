@@ -16,6 +16,11 @@ on:
         description: "Minutes between audit cycles"
         type: string
         default: "20"
+      sites_file:
+        description: "Sites file to work on"
+        type: choice
+        options: [sites.json, sites.threejs.json]
+        default: sites.json
       fresh_start:
         description: "Delete old nightlight/* fix branches before starting"
         type: boolean
@@ -45,6 +50,7 @@ env:
   # on a fresh machine, can read the first shift's encrypted state.
   OMEGA_HOME: .nightlight/omega-home
   NIGHTLIGHT_CYCLE_MINUTES: ${{ inputs.cycle_minutes || '20' }}
+  NIGHTLIGHT_SITES: ${{ inputs.sites_file || 'sites.json' }}
   HOURS: ${{ inputs.hours_per_shift || '3.25' }}
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -109,5 +115,9 @@ jobs:
           git config user.email "davidwork5366@gmail.com"
           git add -f "runs/$RUN_ID"
           git commit -m "Night Shift run log: $RUN_ID" || exit 0
-          git pull --rebase -q origin main
-          git push
+          # main only takes pull requests, so the log goes up as its own pull request.
+          git push origin "HEAD:refs/heads/run-log/$RUN_ID"
+          gh pr create --base main --head "run-log/$RUN_ID" \
+            --title "Night Shift run log: $RUN_ID" \
+            --body "Run log and morning report from $RUN_ID."
+          gh workflow run sonar.yml --ref "run-log/$RUN_ID"
