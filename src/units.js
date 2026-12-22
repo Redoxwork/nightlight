@@ -32,6 +32,7 @@ import {
   saveNightSummary,
   writeReports
 } from "./reporter.js";
+import { runSonarGate, sonarConditionsText } from "./sonar-gate.js";
 import { triageFindings } from "./triage.js";
 import { cleanErrorMessage, stripTrailingSlashes, truncate } from "./util.js";
 
@@ -613,6 +614,67 @@ async function runGatekeeper(context, meta, site) {
   };
 }
 
+function sonarPollOption(context) {
+  const options = context.options ?? {};
+  return options.sonarPollMs ?? options.sonarPollIntervalMs ?? options.pollIntervalMs;
+}
+
+function sonarTimeoutOption(context) {
+  const options = context.options ?? {};
+  return options.sonarGateTimeoutMinutes ?? options.sonarTimeoutMinutes ?? options.timeoutMinutes;
+}
+
+function sonarSummaryFor(site, result) {
+  if (result.status === "passed") {
+    return `SonarQube gate passed for ${site.name}${result.dashboardUrl ? `: ${result.dashboardUrl}` : ""}`;
+  }
+  if (result.status === "failed") {
+    return `SonarQube gate failed for ${site.name}: ${sonarConditionsText(result.conditions)}`;
+  }
+  if (result.status === "skipped") return `SonarQube gate skipped for ${site.name}: ${result.reason}`;
+  return `SonarQube gate unknown for ${site.name}: ${result.reason ?? "unknown reason"}`;
+}
+
+async function runSonar(context, site) {
+  const options = context.options ?? {};
+  const fetchImpl = options.fetchImpl ?? options.fetch ?? options.sonarFetch;
+  const sleep = options.sleep;
+  const log = (description) => {
+    try {
+      context.runLog.append({ agent: "gatekeeper", description, maxChars: 400 });
+    } catch {
+      // Logging must never fail the sonar step.
+    }
+  };
+  let result;
+  try {
+    result = await runSonarGate({
+      site,
+      rootDir: context.rootDir,
+      dir: targetDirFor(context.rootDir, site),
+      branch: site.branch,
+      dryRun: Boolean(context.state.dryRun),
+      env: mergedEnv(context.env),
+      now: context.now,
+      ...(typeof sleep === "function" ? { sleep } : {}),
+      ...(fetchImpl ? { fetchImpl } : {}),
+      pollIntervalMs: sonarPollOption(context),
+      timeoutMinutes: sonarTimeoutOption(context),
+      log
+    });
+  } catch (err) {
+    result = {
+      status: "unknown",
+      runUrl: null,
+      dashboardUrl: null,
+      conditions: [],
+      reason: `sonar gate error: ${cleanErrorMessage(err?.message ?? String(err), 500)}`
+    };
+  }
+  if (result.status !== "skipped") log(sonarSummaryFor(site, result));
+  return { ...result, summary: sonarSummaryFor(site, result) };
+}
+
 async function reportSummaryFor(context, state) {
   if (state.reportSummary) return { reportSummary: state.reportSummary, modelUsage: null };
   const preview = buildReportData(state, { now: context.now() });
@@ -676,6 +738,7 @@ export async function executeCrewUnit(context, meta) {
   if (meta.step === "triage") return runTriage(context, site);
   if (meta.step === "fixer") return runFixer(context, meta, site);
   if (meta.step === "gatekeeper") return runGatekeeper(context, meta, site);
+  if (meta.step === "sonar") return runSonar(context, site);
   throw new Error(`unknown Omega crew step ${meta.step}`);
 }
 

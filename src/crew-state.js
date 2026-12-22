@@ -1,6 +1,7 @@
 import { DEFAULT_MAX_TIRION_CALLS } from "./config.js";
 import { branchNameFor } from "./git.js";
 import { applyModelUsage } from "./model.js";
+import { sonarConditionsText } from "./sonar-gate.js";
 
 export function nightlightMeta(record) {
   const meta = record?.metadata?.nightlight;
@@ -32,6 +33,7 @@ function siteDefaults(site, createdAt) {
     pushError: null,
     prUrl: null,
     prError: null,
+    sonar: null,
     error: null
   };
 }
@@ -138,6 +140,38 @@ function applyGatekeeperResult(site, result) {
   site.phase = "fixing";
 }
 
+function sonarNeedsHumanFinding(site, result) {
+  const conditions = Array.isArray(result.conditions) ? result.conditions : [];
+  const detail = conditions.length > 0 ? sonarConditionsText(conditions) : result.reason ?? "quality gate failed";
+  const reason = String(detail).startsWith("SonarQube quality gate failed")
+    ? String(detail)
+    : `SonarQube quality gate failed: ${detail}`;
+  return {
+    id: `sonar-gate:${site.slug}`,
+    site: site.name,
+    siteSlug: site.slug,
+    pageUrl: site.prUrl ?? site.url ?? "",
+    source: "sonar",
+    rule: "sonarqube-quality-gate",
+    status: "needs-human",
+    reason,
+    triageReason: reason,
+    branch: site.branch ?? null
+  };
+}
+
+function applySonarResult(site, result) {
+  site.sonar = result;
+  if (result?.status === "failed") {
+    const finding = sonarNeedsHumanFinding(site, result);
+    site.findings = site.findings ?? [];
+    const index = site.findings.findIndex((item) => item.id === finding.id);
+    if (index === -1) site.findings.push(finding);
+    else site.findings[index] = { ...site.findings[index], ...finding };
+  }
+  site.phase = "sonar-checked";
+}
+
 function applyReportResult(state, result) {
   state.reportSummary = result.reportSummary ?? state.reportSummary;
   state.finishedAt = result.finishedAt ?? state.finishedAt;
@@ -160,6 +194,7 @@ function applyUnitResult(state, meta, result) {
     if (result?.tirionCall) state.tirionCalls = (state.tirionCalls ?? 0) + 1;
     applyFixerResult(site, result);
   } else if (meta.step === "gatekeeper") applyGatekeeperResult(site, result);
+  else if (meta.step === "sonar") applySonarResult(site, result);
 }
 
 function stateFromConfig({ runId, config, now }) {
@@ -239,6 +274,16 @@ function finalizeUnit(site) {
   };
 }
 
+function sonarUnit(site) {
+  return {
+    step: "sonar",
+    siteSlug: site.slug,
+    unitKey: `sonar:${site.slug}`,
+    activity: `sonar ${site.name}`,
+    description: `sonar ${site.name}: check SonarQube quality gate`
+  };
+}
+
 function gatekeeperUnit(site, finding) {
   const index = finding.fixIndex ?? 0;
   const total = finding.fixTotal ?? 0;
@@ -255,6 +300,8 @@ function gatekeeperUnit(site, finding) {
 function nextSiteUnit(site) {
   if (site.phase === "pending") return scoutUnit(site);
   if (site.phase === "scanned") return triageUnit(site);
+  if (site.phase === "rechecked") return sonarUnit(site);
+  if (site.phase === "sonar-checked") return null;
   if (site.phase !== "triaged" && site.phase !== "fixing") return null;
   if (site.mode === "audit-only") return finalizeUnit(site);
   const awaiting = site.findings.find((finding) => finding.status === "awaiting-gate");

@@ -8,7 +8,7 @@ import {
   MAX_PAGES,
   parseIntegerEnv
 } from "./config.js";
-import { createCrewWorkflow, crewNodeDescriptions, CREW_STEP_ROLES } from "./crew.js";
+import { createCrewWorkflow, crewNodeDescriptions, CREW_STEP_ROLES, logAgentForStep } from "./crew.js";
 import {
   buildRunConfig,
   createInitialState,
@@ -208,7 +208,7 @@ async function drainTarget({ worker, store, targetId }) {
 async function runNextOmegaUnit({ controller, worker, store, units, meta, existing, runLog, descriptions }) {
   if (existing?.status === "paused") {
     units.set(existing.id, meta);
-    runLog.append({ agent: meta.step, description: `resume ${meta.description} after pause` });
+    runLog.append({ agent: logAgentForStep(meta.step), description: `resume ${meta.description} after pause` });
     return controller.resume(existing.id);
   }
   let target = existing;
@@ -225,7 +225,7 @@ async function pauseRun({ store, record, meta, state, runLog, runDir, now }) {
   const message = record.error ?? "Model call budget exhausted";
   await markBudgetPaused(store, record);
   runLog.append({
-    agent: meta.step,
+    agent: logAgentForStep(meta.step),
     description: `paused: ${message} at ${meta.activity ?? meta.description}`
   });
   return {

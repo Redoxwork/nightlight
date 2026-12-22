@@ -236,6 +236,32 @@ export function ghCliExists(env = process.env) {
   return !result.error && result.status === 0;
 }
 
+export function ghCommand(args, { dir = null, env = process.env, timeoutMs = 120_000 } = {}) {
+  const executable = resolveGhExecutable(env);
+  if (!executable) {
+    return {
+      ok: false,
+      status: null,
+      stdout: "",
+      stderr: "",
+      reason: "gh executable not found in fixed directories"
+    };
+  }
+  const result = spawnSync(executable, args, {
+    ...(dir ? { cwd: dir } : {}),
+    encoding: "utf8",
+    timeout: timeoutMs,
+    env
+  });
+  return {
+    ok: !result.error && result.status === 0,
+    status: result.status,
+    stdout: result.stdout ?? "",
+    stderr: result.stderr ?? "",
+    reason: result.error || result.status !== 0 ? ghErrorText(result) : null
+  };
+}
+
 function sleepSync(ms) {
   if (!Number.isFinite(ms) || ms <= 0) return;
   const signal = new Int32Array(new SharedArrayBuffer(4));
@@ -302,7 +328,7 @@ function openPullRequestOnce({ executable, dir, branch, title, body, env, timeou
   }
   const created = runGh(
     executable,
-    ["pr", "create", "--head", branch, "--title", title, "--body", body],
+    ["pr", "create", "--head", branch, "--title", title, "--body", body, "--draft"],
     { dir, env, timeoutMs }
   );
   if (created.error || created.status !== 0) {

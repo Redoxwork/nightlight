@@ -31,19 +31,21 @@ function readEntries(filePath) {
 test("crew workflow defines one named step per agent with deterministic and model steps", () => {
   const crew = createCrewWorkflow({ modelSpec: "echo" });
   const nodes = crew.workflow.nodes.filter((node) => CREW_STEP_ORDER.includes(node.id));
+  assert.deepEqual(CREW_STEP_ORDER, ["scout", "triage", "fixer", "gatekeeper", "sonar", "report"]);
   assert.deepEqual(
     nodes.map((node) => node.id),
-    ["scout", "triage", "fixer", "gatekeeper", "report"]
+    ["scout", "triage", "fixer", "gatekeeper", "sonar", "report"]
   );
   assert.deepEqual(
     nodes.map((node) => node.kind),
-    ["tool", "agent", "tool", "tool", "agent"]
+    ["tool", "agent", "tool", "tool", "tool", "agent"]
   );
   assert.ok(nodes.every((node) => typeof node.description === "string" && node.description.length > 30));
   assert.deepEqual(crew.agents.map((agent) => agent.spec?.id ?? agent.id), ["triage", "report"]);
-  assert.equal(crew.tools.length, 3);
+  assert.equal(crew.tools.length, 4);
   const descriptions = crewNodeDescriptions(crew);
   assert.match(descriptions.scout, /^Scout:/);
+  assert.match(descriptions.sonar, /^Gatekeeper's second check: start a SonarQube Cloud scan of the fix branch/);
   assert.match(descriptions.report, /^Report:/);
   const handlerCrew = createCrewWorkflow({ handlers: { scout: async (input) => ({ seen: input }) } });
   assert.equal(handlerCrew.tools[0].name, "nightlight_scout");

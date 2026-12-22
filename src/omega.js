@@ -1,6 +1,7 @@
 import { existsSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { DurableRunController, DurableRunWorker, FileDurableRunStore, ToolRegistry } from "@future-agi/omega-core";
+import { logAgentForStep } from "./crew.js";
 import { executeCrewUnit } from "./units.js";
 
 export function durableRunsPath(rootDir) {
@@ -37,7 +38,7 @@ export function createRunTraceSink({ runLog, units, summaries }) {
     record(event) {
       const meta = traceMeta(units, event);
       if (!meta) return;
-      const agent = meta.step;
+      const agent = logAgentForStep(meta.step);
       if (event.kind === "run.dispatching") {
         runLog.append({ agent, description: `start ${meta.description}` });
         return;

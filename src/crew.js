@@ -1,6 +1,10 @@
 import { agentStep, defineWorkflow, tool, toolStep } from "@future-agi/omega-core";
 
-export const CREW_STEP_ORDER = Object.freeze(["scout", "triage", "fixer", "gatekeeper", "report"]);
+export const CREW_STEP_ORDER = Object.freeze(["scout", "triage", "fixer", "gatekeeper", "sonar", "report"]);
+
+export function logAgentForStep(step) {
+  return step === "sonar" ? "gatekeeper" : step;
+}
 
 export const CREW_STEP_ROLES = Object.freeze({
   scout:
@@ -11,6 +15,8 @@ export const CREW_STEP_ROLES = Object.freeze({
     "Fixer: apply one queued fix at a time in the cloned target repo using headless Tirion, skip edits in dry-run mode, and push kept fixes.",
   gatekeeper:
     "Gatekeeper: re-check each affected page, keep the fix only when the target issue is gone with no new violations, otherwise revert it.",
+  sonar:
+    "Gatekeeper's second check: start a SonarQube Cloud scan of the fix branch, wait for the quality gate, and only mark the pull request ready to merge when it passes.",
   report:
     "Report: write the Markdown and HTML morning report, summarize the night with a model, and store a short summary in Omega memory."
 });
@@ -18,7 +24,8 @@ export const CREW_STEP_ROLES = Object.freeze({
 const TOOL_NAMES = Object.freeze({
   scout: "nightlight_scout",
   fixer: "nightlight_fixer",
-  gatekeeper: "nightlight_gatekeeper"
+  gatekeeper: "nightlight_gatekeeper",
+  sonar: "nightlight_sonar"
 });
 
 function stepToolDefinition(step, handlers) {
@@ -50,7 +57,7 @@ export function createCrewWorkflow({ modelSpec = "echo", handlers = {} } = {}) {
   return defineWorkflow({
     id: "nightlight-crew",
     name: "Nightlight crew",
-    description: "Five-agent overnight website audit, safe-fix and morning-report crew.",
+    description: "Five-agent overnight website audit, safe-fix, SonarQube gate and morning-report crew.",
     steps: [
       toolStep("scout", stepToolDefinition("scout", handlers), {
         description: CREW_STEP_ROLES.scout
@@ -63,6 +70,9 @@ export function createCrewWorkflow({ modelSpec = "echo", handlers = {} } = {}) {
       }),
       toolStep("gatekeeper", stepToolDefinition("gatekeeper", handlers), {
         description: CREW_STEP_ROLES.gatekeeper
+      }),
+      toolStep("sonar", stepToolDefinition("sonar", handlers), {
+        description: CREW_STEP_ROLES.sonar
       }),
       agentStep("report", stepAgent("report", modelSpec), {
         description: CREW_STEP_ROLES.report

@@ -11,28 +11,28 @@ It never fakes a fix: a change only stays if the re-check proves the problem is 
 | | |
 |---|---|
 | **The chore** | Finding and fixing accessibility issues and dead links on live sites, every night |
-| **The crew** | Scout, Triage, Fixer, Gatekeeper, Reporter, run as an Omega durable workflow |
+| **The crew** | Scout, Triage, Fixer, Gatekeeper (who also owns the SonarQube gate), Reporter, run as an Omega durable workflow |
 | **Who writes the fixes** | Tirion, called headless by the Fixer. It is the only part allowed to edit site code |
 | **Who built Nightlight** | Tirion, across 10 headless build sessions ([prompts](docs/tirion-prompts/), [session logs](docs/tirion-sessions/)) |
-| **Quality gate** | SonarQube Cloud, passing on `main` (0 bugs, 0 vulnerabilities, 0 code smells) |
+| **Quality gate** | SonarQube Cloud, passing on `main` (0 bugs, 0 vulnerabilities, 0 code smells); fix PRs stay drafts until their gate passes |
 | **Unattended run** | 6.5 hours on GitHub Actions across two machines, with the second resuming the first one's saved state ([run logs](runs/)) |
 | **Result on the demo site** | Grade D (55) to A (100), 8 verified fixes in one pull request |
-| **Tests** | 125 passing, about 94% line coverage |
+| **Tests** | 140 passing, about 95% line coverage |
 
 ## How Tirion and Omega work together
 
 ```
            Omega durable workflow (every step checkpointed, resumable)
- ┌────────┐   ┌────────┐   ┌───────────────┐   ┌────────────┐   ┌──────────┐
- │ Scout  │ → │ Triage │ → │ Fixer         │ → │ Gatekeeper │ → │ Reporter │
- │ audits │   │ safe?  │   │ tirion --mode │   │ re-audit,  │   │ morning  │
- │ pages  │   │        │   │ build (headless)  │ keep/revert│   │ report   │
- └────────┘   └────────┘   └───────────────┘   └────────────┘   └──────────┘
+ ┌────────┐   ┌────────┐   ┌───────────────┐   ┌────────────┐   ┌──────────────┐   ┌──────────┐
+ │ Scout  │ → │ Triage │ → │ Fixer         │ → │ Gatekeeper │ → │ Sonar gate   │ → │ Reporter │
+ │ audits │   │ safe?  │   │ tirion --mode │   │ re-audit,  │   │ quality gate │   │ morning  │
+ │ pages  │   │        │   │ build (headless)  │ keep/revert│   │ draft->ready │   │ report   │
+ └────────┘   └────────┘   └───────────────┘   └────────────┘   └──────────────┘   └──────────┘
 ```
 
 - **Omega** owns the crew: one workflow step per agent, a durable run store so a killed process resumes from its last saved step, a run lock so two processes never fight over one run, and an append-only `run.log`.
 - **Tirion** does two jobs: it built this whole project through headless sessions in GitHub Actions, and at night it is the Fixer's worker, making one small fix at a time on a branch.
-- **SonarQube Cloud** gates the code Tirion writes for Nightlight itself: every Tirion build triggers a scan, and the quality gate on `main` is green.
+- **SonarQube Cloud** gates both Nightlight itself and every fix branch the crew pushes. Every Tirion build triggers a scan, the quality gate on `main` is green, and `main` has a rule that blocks merging until the `sonar` check passes. Nightlight opens fix pull requests as drafts and only Gatekeeper's Sonar gate marks them ready after the quality gate passes.
 
 ## Watch it work
 
@@ -43,7 +43,7 @@ It never fakes a fix: a change only stays if the re-check proves the problem is 
 
 ## The crew and how work is handed off
 
-Nightlight defines five agents as one Omega workflow (`src/crew.js`, `defineWorkflow`). Each agent is a named workflow step, and each unit of work is persisted by Omega durable runs, so a killed process resumes from the last completed step or queued fix.
+Nightlight defines five agents as one Omega workflow (`src/crew.js`, `defineWorkflow`). Each agent is a named workflow step, Gatekeeper owns both the re-audit step and the SonarQube gate step, and each unit of work is persisted by Omega durable runs, so a killed process resumes from the last completed step or queued fix.
 
 1. **Scout** (`src/scout.js`, `toolStep`)
    - Reads `sites.json` (each site has `name`, `url`, optional `mode` `fix`/`audit-only`, optional `repo` for fix mode, and optional `subdir`).
@@ -77,7 +77,7 @@ Nightlight defines five agents as one Omega workflow (`src/crew.js`, `defineWork
    - When a site has a `subdir`, the fix brief tells Tirion to stay inside it and changes outside that directory are reverted as blocked.
    - In `--dry-run` mode, Tirion, commits and pushes are skipped and queued findings are recorded as `skipped`.
    - After a site's fixes are settled, the Fixer pushes the kept branch (unless `--dry-run`); push failures are recorded in the report as a warning.
-   - When `GH_TOKEN` is set and the `gh` CLI exists, fix mode then opens one pull request per site titled `Nightlight: <n> accessibility fixes for <site>` with the kept fixes listed in the body. Without `GH_TOKEN` it only pushes the branch.
+   - When `GH_TOKEN` is set and the `gh` CLI exists, fix mode then opens one draft pull request per site (`gh pr create --draft`) titled `Nightlight: <n> accessibility fixes for <site>` with the kept fixes listed in the body. The body says the PR stays a draft until the SonarQube quality gate passes, and an existing PR keeps its draft state. Without `GH_TOKEN` it only pushes the branch.
 
 4. **Gatekeeper** (`src/gatekeeper.js`, `toolStep`)
    - Re-checks the affected page with the same axe/link audit after each fixed finding.
@@ -85,7 +85,13 @@ Nightlight defines five agents as one Omega workflow (`src/crew.js`, `defineWork
    - Keeps the fix only when the target violation is gone and no new violations appeared. On a keep it commits the change in the target repo.
    - Otherwise it reverts the target worktree (`git reset --hard HEAD && git clean -fd`) and records the fix as `rejected` with the reason.
 
-5. **Reporter** (`src/reporter.js`, `agentStep` for the executive summary)
+5. **SonarQube gate** (owned by Gatekeeper, `src/sonar-gate.js`, `toolStep`)
+   - For each site that pushed a branch and has a pull request, starts a SonarQube Cloud scan of the fix branch (`gh workflow run sonar.yml --ref <branch>`), waits for the workflow run and reads the quality gate from SonarQube Cloud.
+   - Passed: marks the PR ready (`gh pr ready`) and comments the dashboard link. Failed: keeps the draft, comments the failing conditions, and lists the site under Needs human as `SonarQube quality gate failed: <conditions>`. Unknown (timeout, missing `gh`, missing `GH_TOKEN`, API error): keeps the draft, comments the reason, and notes it in the report.
+   - The step skips with a logged reason in dry-run mode, for audit-only sites, when no branch was pushed, when there is no PR, or when `GH_TOKEN` is not set. If a passed result is already recorded for the same branch head commit, it does not scan again, and a restart after a kill resumes the recorded scan instead of starting a second one.
+   - The morning report has a SonarQube gate line per site with the dashboard and Actions run links, and the whole-night summary counts gates passed and failed.
+
+6. **Reporter** (`src/reporter.js`, `agentStep` for the executive summary)
    - Writes `runs/<run-id>/MORNING_REPORT.md` and a styled `MORNING_REPORT.html`.
    - Includes a grade per site before -> after (A >= 90, B >= 80, C >= 70, D >= 60, F below 60), failed audits, regressions (a fix kept earlier that breaks again), every kept fix, every rejected or blocked fix with its reason, the needs-human list, dry-run skips, and run stats: duration, steps, model calls and estimated cost.
    - Stores a short run summary in Omega memory (`.nightlight/memory.json`) when possible.
@@ -110,19 +116,26 @@ sites.json
                                                                                 | keep or revert |
                                                                                 +----------------+
                                                                                           |
-                                                                                          v  all fixes
-+----------------+    report data           +----------------+    summaries / grades   |  settled
+                                                                                          v  all fixes settled
+                                                                                +----------------+
+                                                                                | sonar          |
+                                                                                | toolStep       |
+                                                                                | quality gate   |
+                                                                                +----------------+
+                                                                                          |
+                                                                                          v
++----------------+    report data           +----------------+    summaries / grades   |
 | report         | <---------------------- | state replay   | <------------------------+
 | agentStep      |                         | (Omega records)|
 | MD + HTML      |                         +----------------+
 +----------------+
 ```
 
-Every arrow carries state stored in Omega durable run records at `.nightlight/omega/runs.json`. A recorded `scout`, `triage`, `fixer`, `gatekeeper` or `report` unit is never run twice; the state for the next unit is rebuilt by replaying the succeeded records in order. Each queued fix has its own `fixer` and `gatekeeper` record, so a kill during `fix 7 of 12` resumes at fix 7.
+Every arrow carries state stored in Omega durable run records at `.nightlight/omega/runs.json`. A recorded `scout`, `triage`, `fixer`, `gatekeeper`, `sonar` or `report` unit is never run twice; the state for the next unit is rebuilt by replaying the succeeded records in order. Each queued fix has its own `fixer` and `gatekeeper` record, so a kill during `fix 7 of 12` resumes at fix 7.
 
 ## Omega features used
 
-- `defineWorkflow`, `toolStep`, `agentStep` and `tool` from `@future-agi/omega-core` define the five-step Nightlight crew. Crawling, git, Tirion calls, gate checks and reporting are deterministic `toolStep`s; only triage notes and the morning report summary use `agentStep` where a model adds value.
+- `defineWorkflow`, `toolStep`, `agentStep` and `tool` from `@future-agi/omega-core` define the six-step Nightlight crew (five agents, with Gatekeeper owning the `sonar` step). Crawling, git, Tirion calls, gate checks, the SonarQube gate and reporting are deterministic `toolStep`s; only triage notes and the morning report summary use `agentStep` where a model adds value.
 - `DurableRunController` and `DurableRunWorker` execute every workflow step and every queued fix as a durable run unit, recording start, finish, retry and resume events.
 - `FileDurableRunStore` at `.nightlight/omega/runs.json` is the single durable source of truth for step and per-finding state. The old separate `CheckpointStore` was removed.
 - A trace sink on the controller writes readable `start`, `finish`, `retry`, `failed` and `resume` lines to `runs/<run-id>/run.log`.
@@ -141,7 +154,7 @@ Every arrow carries state stored in Omega durable run records at `.nightlight/om
   ```json
   {"step":7,"timestamp":"2026-12-21T01:23:45.678Z","agent":"fixer","description":"fix 7 of 12 applied by Tirion: image-alt on https://example.com/"}
   ```
-  Omega step start, finish, retry and resume events each write one line. Agent tags are `scout`, `triage`, `fixer`, `gatekeeper`, `report`, plus `system` for resume and heartbeat entries. A heartbeat entry is appended every 5 minutes (configurable with `HEARTBEAT_INTERVAL_MS`).
+  Omega step start, finish, retry and resume events each write one line. Agent tags are `scout`, `triage`, `fixer`, `gatekeeper`, `report` (the `sonar` step logs under `gatekeeper`), plus `system` for resume and heartbeat entries. A heartbeat entry is appended every 5 minutes (configurable with `HEARTBEAT_INTERVAL_MS`).
 - When a run is picked up again, `run.log` gains a line such as:
   ```json
   {"step":12,"timestamp":"2026-12-21T01:40:00.000Z","agent":"system","description":"resumed from step 11 (run 2026-12-21T01-00-00-000Z)"}
@@ -197,7 +210,11 @@ Every variable is documented in `.env.example`:
 - `TIRION_BIN`, `TIRION_TIMEOUT_MS` - Tirion executable and per-fix timeout.
 - `NIGHTLIGHT_CYCLE_MINUTES` - minutes to sleep between cycles in `--loop` mode (default `20`).
 - `LOOP_DELAY_MS` - legacy wait between cycles in milliseconds when `NIGHTLIGHT_CYCLE_MINUTES` is unset.
-- `GH_TOKEN` - optional token; with the `gh` CLI, fix mode opens a pull request per site.
+- `GH_TOKEN` - optional token; with the `gh` CLI, fix mode opens a draft pull request per site and the Sonar gate comments on and marks it ready.
+- `SONAR_TOKEN` - optional SonarQube Cloud token for reading the quality gate.
+- `SONAR_PROJECT_KEY` - optional project key override; otherwise read from `sonar.projectKey` in `sonar-project.properties`.
+- `SONAR_GATE_TIMEOUT_MINUTES` - minutes to wait for a fix-branch scan and quality gate (default `20`).
+- `SONAR_GATE_POLL_MS` - workflow-run poll interval in milliseconds (default `20000`; tests use `0`).
 - `NIGHTLIGHT_SITES`, `NIGHTLIGHT_RUN_ID` - optional defaults overridden by CLI flags.
 
 Agents never ask questions during a run; model prompts are explicitly one-shot and unattended.
@@ -284,7 +301,7 @@ npm run coverage  # c8 -> coverage/lcov.info plus text summary
 npm run lint      # ESLint
 ```
 
-Unit tests cover triage rules, atomic file helpers, the JSONL log writer and heartbeats, report grading and rendering, model budget/usage handling, gatekeeper decisions, local subdir re-checks, pull request creation, regression watch, the Omega workflow definition and trace logging, crash/resume recovery of an in-flight fix, runner pause/resume plus fix/reject flows using fake auditors and local git repositories, and scout crawling with mocked Playwright/fetch dependencies.
+Unit tests cover triage rules, atomic file helpers, the JSONL log writer and heartbeats, report grading and rendering, model budget/usage handling, gatekeeper decisions, local subdir re-checks, draft pull request creation, the SonarQube gate (passed, failed, timeout, missing token, missing `gh`, recorded passes and reporting), regression watch, the Omega workflow definition and trace logging, crash/resume recovery of an in-flight fix, runner pause/resume plus fix/reject flows using fake auditors and local git repositories, and scout crawling with mocked Playwright/fetch dependencies.
 
 `test/scout.integration.test.js` serves `test/fixtures/broken-site/` on a local port and runs the real Scout with real Chromium to prove it finds `image-alt`, `label`, `html-has-lang`, `document-title` and a broken internal link. When Chromium is not installed that test is skipped cleanly with a reason.
 

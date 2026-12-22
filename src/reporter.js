@@ -57,7 +57,8 @@ export function buildReportData(state, { now = new Date() } = {}) {
       findings,
       pushError: site.pushError ? cleanErrorText(site.pushError) : null,
       prUrl: site.prUrl ?? null,
-      prError: site.prError ? cleanErrorText(site.prError, 500) : null
+      prError: site.prError ? cleanErrorText(site.prError, 500) : null,
+      sonar: site.sonar ?? null
     };
   });
   const allFindings = sites.flatMap((site) => site.findings);
@@ -223,6 +224,8 @@ function changeSummaryText(counts) {
   if (counts.regressions > 0) parts.push(`${counts.regressions} regression(s)`);
   if (counts.failedAudits > 0) parts.push(`${counts.failedAudits} failed audit(s)`);
   if (counts.needsHuman > 0) parts.push(`${counts.needsHuman} needs human`);
+  if (counts.gatesPassed > 0) parts.push(`${counts.gatesPassed} SonarQube gate(s) passed`);
+  if (counts.gatesFailed > 0) parts.push(`${counts.gatesFailed} SonarQube gate(s) failed`);
   return parts.join(", ");
 }
 
@@ -268,7 +271,9 @@ export function mergeCycleIntoNightSummary(existing, state, options = {}) {
     skipped: 0,
     regressions: 0,
     failedAudits: 0,
-    needsHuman: 0
+    needsHuman: 0,
+    gatesPassed: 0,
+    gatesFailed: 0
   };
   const time = cycleFinishedAt;
   night.attempts =
@@ -347,6 +352,7 @@ export function mergeCycleIntoNightSummary(existing, state, options = {}) {
       pushError: null,
       prUrl: null,
       prError: null,
+      sonar: null,
       pushed: false
     };
     nightSite.name = cycleSite.name ?? nightSite.name;
@@ -374,6 +380,11 @@ export function mergeCycleIntoNightSummary(existing, state, options = {}) {
       if (!cycleSite.prError) nightSite.prError = null;
     }
     if (cycleSite.prError) nightSite.prError = cycleSite.prError;
+    if (cycleSite.sonar) nightSite.sonar = cycleSite.sonar;
+    else if (!Object.hasOwn(nightSite, "sonar")) nightSite.sonar = null;
+    const gateStatus = cycleSite.sonar?.status;
+    if (gateStatus === "passed") counts.gatesPassed += 1;
+    if (gateStatus === "failed") counts.gatesFailed += 1;
     night.sites[slug] = nightSite;
 
     for (const finding of cycleSite.findings ?? []) {
@@ -520,7 +531,8 @@ export function nightSummaryToReportData(night) {
       findings: [],
       pushError: site.pushError ?? null,
       prUrl: site.prUrl ?? null,
-      prError: site.prError ?? null
+      prError: site.prError ?? null,
+      sonar: site.sonar ?? null
     };
   });
   const stats = {
@@ -555,12 +567,19 @@ export function nightSummaryToReportData(night) {
   };
 }
 
+function sonarStatusCount(sites, status) {
+  return (Array.isArray(sites) ? sites : []).filter((site) => site?.sonar?.status === status).length;
+}
+
 export function fallbackSummary(data) {
+  const gatesPassed = sonarStatusCount(data.sites, "passed");
+  const gatesFailed = sonarStatusCount(data.sites, "failed");
   return (
     `Audited ${data.sites.length} site(s): ${data.kept.length} fix(es) kept, ` +
     `${data.rejected.length} rejected, ${data.blocked.length} blocked, ${(data.deferred ?? []).length} deferred, ` +
     `${data.regressions.length} regression(s) and ${data.failedAudits.length} failed audit(s), ` +
-    `and ${data.needsHuman.length} item(s) need human review.`
+    `and ${data.needsHuman.length} item(s) need human review. ` +
+    `SonarQube gates: ${gatesPassed} passed, ${gatesFailed} failed.`
   );
 }
 
@@ -578,6 +597,8 @@ export function buildSummaryPrompt(data) {
     `Fixes kept: ${data.kept.length}. Fixes rejected: ${data.rejected.length}. ` +
     `Fixes blocked: ${data.blocked.length}. Needs human: ${data.needsHuman.length}. ` +
     `Regressions: ${data.regressions.length}. Failed audits: ${data.failedAudits.length}. ` +
+    `SonarQube gates passed: ${sonarStatusCount(data.sites, "passed")}. ` +
+    `SonarQube gates failed: ${sonarStatusCount(data.sites, "failed")}. ` +
     `Duration: ${formatDuration(data.durationMs)}. Model calls: ${data.stats.modelCalls}.`
   );
 }
@@ -598,6 +619,24 @@ function gradeLabel(grades) {
 function attemptsLabel(attempts) {
   const count = Number.isInteger(attempts) && attempts > 0 ? attempts : 1;
   return `${count} attempt${count === 1 ? "" : "s"}`;
+}
+
+function sonarStatusOf(site) {
+  return site?.sonar ?? { status: "skipped", runUrl: null, dashboardUrl: null, conditions: [], reason: "not run" };
+}
+
+function sonarGateLine(site) {
+  const sonar = sonarStatusOf(site);
+  const parts = [`${site.name}: ${sonar.status}`];
+  if (sonar.reason) parts.push(`reason: ${cleanErrorText(sonar.reason, 300)}`);
+  if (sonar.dashboardUrl) parts.push(`dashboard: ${sonar.dashboardUrl}`);
+  if (sonar.runUrl) parts.push(`Actions run: ${sonar.runUrl}`);
+  return parts.join(" | ");
+}
+
+function htmlLink(url) {
+  if (!url) return "";
+  return `<a href="${escapeHtml(url)}">${escapeHtml(url)}</a>`;
 }
 
 function siteNotes(site) {
@@ -674,6 +713,10 @@ export function renderMarkdown(data) {
       ])
     )
   );
+  lines.push("## SonarQube gate", "");
+  if (data.sites.length === 0) lines.push("_None._");
+  else for (const site of data.sites) lines.push(`- ${sonarGateLine(site)}`);
+  lines.push("");
   lines.push("## Failed audits", "");
   lines.push(
     markdownTable(
@@ -842,7 +885,23 @@ export function renderHtml(data) {
     escapeHtml(attemptsLabel(audit.attempts))
   ]);
   const findingHeaders = ["Site", "Page", "Rule", "Detail"];
+  const sonarRows = data.sites.map((site) => {
+    const sonar = sonarStatusOf(site);
+    return [
+      escapeHtml(site.name),
+      escapeHtml(sonar.status),
+      htmlLink(sonar.dashboardUrl),
+      htmlLink(sonar.runUrl),
+      escapeHtml(cleanErrorText(sonar.reason ?? "", 500))
+    ];
+  });
   const sections = [
+    [
+      ["Site", "Gate", "Dashboard", "Actions run", "Reason"],
+      "SonarQube gate",
+      sonarRows,
+      "No sites were audited."
+    ],
     [["Site", "Page", "Error", "Attempts"], "Failed audits", failedRows, "No failed audits."],
     [findingHeaders, "Regressions", findingRows(data.regressions, "regressionDetail"), "No regressions detected."],
     [findingHeaders, "Fixes kept", findingRows(data.kept, "triageReason"), "No fixes were kept."],

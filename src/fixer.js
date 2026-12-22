@@ -39,6 +39,7 @@ export function buildPullRequestDescription(site, keptFindings) {
     lines.push(`- ${finding.rule} on ${finding.pageUrl}${detail ? `: ${detail}` : ""}`);
   }
   lines.push("");
+  lines.push("This pull request stays a draft until the SonarQube quality gate passes.");
   return lines.join("\n");
 }
 function changesOutsideSubdir(dir, subdir) {
