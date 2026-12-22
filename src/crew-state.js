@@ -102,6 +102,8 @@ function applyFixerResult(site, result) {
   if (finding) {
     finding.status = result.status;
     finding.reason = result.reason ?? null;
+    if (result.alreadyFixed === true) finding.alreadyFixed = true;
+    if (result.solvedBy) finding.solvedBy = result.solvedBy;
     applyAttemptResult(finding, result);
     if (result.exitCode !== undefined) finding.exitCode = result.exitCode;
   }
@@ -130,6 +132,18 @@ function applyGatekeeperResult(site, result) {
   finding.reason = result.kept ? null : result.reason ?? null;
   applyAttemptResult(finding, result);
   if (result.kept) {
+    finding.codeFix = true;
+    finding.solvedBy = result.solvedBy ?? finding.id;
+    for (const settled of Array.isArray(result.settled) ? result.settled : []) {
+      const other = site.findings.find((item) => item.id === settled.findingId);
+      if (!other || other.id === finding.id) continue;
+      other.status = "fixed";
+      other.reason = settled.reason ?? "already fixed by an earlier fix";
+      other.alreadyFixed = true;
+      other.solvedBy = settled.solvedBy ?? finding.id;
+      delete other.fixIndex;
+      delete other.fixTotal;
+    }
     const pageState = site.pages[finding.pageUrl] ?? { score: 100, findings: [] };
     site.pages[finding.pageUrl] = {
       ...pageState,

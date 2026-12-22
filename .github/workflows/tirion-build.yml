@@ -49,7 +49,15 @@ jobs:
       TIRION_BUILD_PROVIDER_PROFILE: ${{ inputs.provider }}
       TIRION_BUILD_BASE_MODEL: ${{ inputs.model }}
     steps:
+      - name: Builds must run from a branch
+        if: inputs.mode == 'build' && github.ref_name == 'main'
+        run: |
+          echo "::error::main only takes pull requests. Pick a branch in the Run workflow menu."
+          exit 1
+
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v5
         with:
@@ -139,11 +147,12 @@ jobs:
           git commit -m "Tirion build: $(basename "$PROMPT_FILE" .md)"
           git format-patch -1 --stdout > "$RUNNER_TEMP/tirion-work.patch"
           # Other workflows (Night Shift) may have pushed meanwhile.
-          git pull --rebase -q origin main
-          git push
+          git pull --rebase -q origin "$GITHUB_REF_NAME"
+          # main only takes pull requests, so run builds from a branch.
+          git push origin "HEAD:$GITHUB_REF_NAME"
           # Pushes made with the Actions token do not trigger other
           # workflows, so start the SonarQube scan explicitly.
-          gh workflow run sonar.yml --ref main
+          gh workflow run sonar.yml --ref "$GITHUB_REF_NAME"
 
       - name: Save Tirion's work as an artifact
         if: always() && inputs.mode == 'build'

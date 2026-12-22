@@ -44,6 +44,23 @@ function parseSubdir(entry, index, name) {
   return raw;
 }
 
+function parseMaxPages(entry, index, name) {
+  if (entry?.maxPages === undefined) return null;
+  const value = entry.maxPages;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 20) {
+    throw new Error(`site ${index} (${name}): maxPages must be an integer from 1 to 20`);
+  }
+  return value;
+}
+
+function parsePartialCopy(entry, index, name) {
+  if (entry?.partialCopy === undefined) return false;
+  if (typeof entry.partialCopy !== "boolean") {
+    throw new Error(`site ${index} (${name}): partialCopy must be a boolean`);
+  }
+  return entry.partialCopy;
+}
+
 export function parseSites(input) {
   const raw = Array.isArray(input) ? input : input?.sites;
   if (!Array.isArray(raw) || raw.length === 0) {
@@ -61,10 +78,14 @@ export function parseSites(input) {
     assertHttpUrl(url, `site ${index} (${name}) url`);
     const mode = parseMode(entry, index, name);
     const subdir = parseSubdir(entry, index, name);
+    const maxPages = parseMaxPages(entry, index, name);
+    const partialCopy = parsePartialCopy(entry, index, name);
     if (mode === "fix" && !repo) {
       throw new Error(`site ${index} (${name}): repo is required`);
     }
-    return { name, slug, url, repo: repo || null, mode, subdir };
+    const site = { name, slug, url, repo: repo || null, mode, subdir, partialCopy };
+    if (maxPages !== null) site.maxPages = maxPages;
+    return site;
   });
 }
 

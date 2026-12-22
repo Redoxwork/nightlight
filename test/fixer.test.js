@@ -51,6 +51,94 @@ test("pull request helpers include the kept fix count, site name and fix list", 
   assert.match(body, /label on https:\/\/example\.com\/contact/);
 });
 
+test("pull request title and body separate code fixes from solved findings and group rows", () => {
+  const kept = [];
+  const addGroup = (fixId, pageUrl, total, rule = "image-alt") => {
+    kept.push({
+      id: fixId,
+      site: "Crumb & Co demo",
+      pageUrl,
+      rule,
+      selector: `img.${fixId}`,
+      status: "fixed",
+      codeFix: true,
+      solvedBy: fixId,
+      triageReason: "missing alt text"
+    });
+    for (let index = 1; index < total; index += 1) {
+      kept.push({
+        id: `${fixId}-settled-${index}`,
+        site: "Crumb & Co demo",
+        pageUrl,
+        rule,
+        selector: `img.${fixId}-${index}`,
+        status: "fixed",
+        alreadyFixed: true,
+        reason: "already fixed by an earlier fix",
+        solvedBy: fixId
+      });
+    }
+  };
+  addGroup("fix-1", "https://example.com/one", 600);
+  addGroup("fix-2", "https://example.com/two", 20);
+  addGroup("fix-3", "https://example.com/three", 1);
+  const needsHuman = [];
+  for (let index = 0; index < 5; index += 1) {
+    needsHuman.push({
+      id: `human-${index}`,
+      site: "Crumb & Co demo",
+      pageUrl: "https://example.com/one",
+      rule: "broken-image",
+      triageReason: "broken image needs a human-selected replacement"
+    });
+  }
+  for (let index = 0; index < 2; index += 1) {
+    needsHuman.push({
+      id: `human-other-${index}`,
+      site: "Crumb & Co demo",
+      pageUrl: "https://example.com/two",
+      rule: "button-name",
+      triageReason: "not on the safe-fix allowlist"
+    });
+  }
+  const prSite = { ...site, name: "Crumb & Co demo", branch: "nightlight/crumb-co-demo-2026-12-21" };
+  assert.equal(buildPullRequestTitle(prSite, kept), "Nightlight: 3 code fixes, 621 findings solved for Crumb & Co demo");
+  assert.equal(
+    buildPullRequestTitle(prSite, kept.filter((finding) => finding.id === "fix-3")),
+    "Nightlight: 1 accessibility fixes for Crumb & Co demo"
+  );
+  const body = buildPullRequestDescription(prSite, kept, needsHuman);
+  assert.match(body, /3 code fixes, 621 findings solved/);
+  assert.match(body, /\(600 findings\)/);
+  assert.match(body, /\(20 findings\)/);
+  assert.match(body, /\(1 finding\)/);
+  assert.match(body, /\(5 findings\)/);
+  assert.match(body, /\(2 findings\)/);
+  assert.equal(body.includes("621 accessibility fixes"), false);
+  assert.ok(body.length < 60000);
+});
+
+test("pull request body stays under 60000 characters when there are many groups", () => {
+  const many = [];
+  for (let index = 0; index < 1200; index += 1) {
+    many.push({
+      id: `fix-${index}`,
+      site: "Crumb & Co demo",
+      pageUrl: `https://example.com/page-${index}-${'p'.repeat(40)}`,
+      rule: `very-long-rule-name-${index}-${'r'.repeat(40)}`,
+      selector: `img.${index}`,
+      status: "fixed",
+      codeFix: true,
+      solvedBy: `fix-${index}`,
+      triageReason: "detail ".repeat(30)
+    });
+  }
+  const body = buildPullRequestDescription({ ...site, branch: "nightlight/example-site-2026-12-21" }, many, []);
+  assert.ok(body.length < 60000);
+  assert.match(body, /1200 code fixes, 1200 findings solved/);
+  assert.match(body, /truncated to keep this pull request body under 60000 characters/);
+});
+
 test("applyFix blocks and reverts Tirion changes outside the configured subdir", async () => {
   const rootDir = mkdtempSync(join(tmpdir(), "nightlight-fixer-subdir-"));
   try {

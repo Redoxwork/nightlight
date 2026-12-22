@@ -120,6 +120,74 @@ test("html report is styled, escaped and lists every section", () => {
   assert.match(html, /Estimated cost/);
 });
 
+test("morning report separates code fixes from solved findings and groups rows", () => {
+  const state = sampleState();
+  const findings = [];
+  const add = (overrides) => {
+    const finding = {
+      site: "Example <Site>",
+      siteSlug: "example",
+      pageUrl: "https://example.com/grouped",
+      source: "axe",
+      rule: "image-alt",
+      impact: "serious",
+      selector: "img.template",
+      html: "<img>",
+      status: "fixed",
+      ...overrides
+    };
+    findings.push(finding);
+    return finding;
+  };
+  const addGroup = (fixId, pageUrl, total, rule = "image-alt") => {
+    const codeFix = add({ id: fixId, pageUrl, rule, codeFix: true, solvedBy: fixId, selector: `img.${fixId}` });
+    for (let index = 1; index < total; index += 1) {
+      add({
+        id: `${fixId}-settled-${index}`,
+        pageUrl,
+        rule,
+        selector: `img.${fixId}-${index}`,
+        alreadyFixed: true,
+        reason: "already fixed by an earlier fix",
+        solvedBy: fixId
+      });
+    }
+    return codeFix;
+  };
+  addGroup("fix-1", "https://example.com/one", 600);
+  addGroup("fix-2", "https://example.com/two", 20);
+  addGroup("fix-3", "https://example.com/three", 1);
+  for (let index = 0; index < 5; index += 1) {
+    add({ id: `human-broken-${index}`, status: "needs-human", rule: "broken-image", triageReason: "broken image needs a human-selected replacement" });
+  }
+  for (let index = 0; index < 2; index += 1) {
+    add({ id: `human-button-${index}`, status: "needs-human", rule: "button-name", triageReason: "not on the safe-fix allowlist" });
+  }
+  state.sites.example.findings = findings;
+  const data = buildReportData(state);
+  assert.equal(data.codeFixes, 3);
+  assert.equal(data.solvedFindings, 621);
+  assert.equal(data.kept.length, 3);
+  assert.equal(data.alreadyFixed.length, 618);
+const markdown = renderMarkdown(data);
+  assert.match(markdown, /3 code fixes, 621 findings solved/);
+  assert.match(markdown, /Code fixes \(commits\): 3/);
+  assert.match(markdown, /Findings solved: 621/);
+  assert.match(markdown, /\| 600 findings \|/);
+  assert.match(markdown, /\| 20 findings \|/);
+  assert.match(markdown, /\| 1 finding \|/);
+  assert.match(markdown, /\| 5 findings \|/);
+  assert.match(markdown, /\| 2 findings \|/);
+  assert.equal(markdown.includes("621 fixes"), false);
+  const html = renderHtml(data);
+  assert.match(html, /3 code fixes, 621 findings solved/);
+  assert.match(html, /Code fixes/);
+  assert.match(html, /Findings solved/);
+  assert.match(html, /<td>600 findings<\/td>/);
+  assert.match(html, /<td>5 findings<\/td>/);
+  assert.equal(html.includes("621 fixes"), false);
+});
+
 test("writeReports writes both markdown and html files", () => {
   const dir = mkdtempSync(join(tmpdir(), "nightlight-report-"));
   try {

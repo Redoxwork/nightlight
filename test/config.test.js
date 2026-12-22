@@ -82,7 +82,8 @@ test("parseSites validates names, URLs, duplicates and repo", () => {
       url: "https://example.com",
       repo: "https://github.com/example/site.git",
       mode: "fix",
-      subdir: null
+      subdir: null,
+      partialCopy: false
     },
     {
       name: "Second",
@@ -90,7 +91,8 @@ test("parseSites validates names, URLs, duplicates and repo", () => {
       url: "http://example.org/path",
       repo: "git@example.org:site.git",
       mode: "fix",
-      subdir: null
+      subdir: null,
+      partialCopy: false
     }
   ]);
   assert.equal(parseSites([sites[0]])[0].slug, "example-site");
@@ -155,6 +157,38 @@ test("parseSites supports subdir and audit-only mode", () => {
     () => parseSites([{ name: "Bad", url: "https://example.com", repo: "x", subdir: "" }]),
     /subdir must not be empty/
   );
+});
+
+test("parseSites parses maxPages and partialCopy and rejects invalid values", () => {
+  const sites = parseSites([
+    { name: "Limited", url: "https://example.com", repo: "x", maxPages: 1, partialCopy: true },
+    { name: "Full", url: "https://example.com", repo: "x", maxPages: 20, partialCopy: false }
+  ]);
+  assert.equal(sites[0].maxPages, 1);
+  assert.equal(sites[0].partialCopy, true);
+  assert.equal(sites[1].maxPages, 20);
+  assert.equal(sites[1].partialCopy, false);
+  for (const maxPages of [0, 21, 1.5, "2", null, true]) {
+    assert.throws(
+      () => parseSites([{ name: "Bad", url: "https://example.com", repo: "x", maxPages }]),
+      /maxPages must be an integer from 1 to 20/
+    );
+  }
+  for (const partialCopy of ["true", 1, null]) {
+    assert.throws(
+      () => parseSites([{ name: "Bad", url: "https://example.com", repo: "x", partialCopy }]),
+      /partialCopy must be a boolean/
+    );
+  }
+});
+
+test("sites.threejs.json limits the crawl and marks the local copy as partial", () => {
+  const sites = loadSites(new URL("../sites.threejs.json", import.meta.url));
+  assert.equal(sites.length, 1);
+  assert.equal(sites[0].url, "https://threejs.org/examples/");
+  assert.equal(sites[0].maxPages, 1);
+  assert.equal(sites[0].partialCopy, true);
+  assert.equal(sites[0].subdir, "real-sites/threejs-examples");
 });
 
 test("loadConfig reads NIGHTLIGHT_CYCLE_MINUTES and defaults to 20 minutes", () => {

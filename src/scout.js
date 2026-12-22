@@ -77,7 +77,19 @@ async function fetchStatus(url, fetchImpl = fetch) {
   }
 }
 
+function isLocalCopyAudit(site, origin) {
+  if (!site?.partialCopy) return false;
+  if (site.localCopy === true) return true;
+  try {
+    const host = new URL(origin).hostname;
+    return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
 async function brokenReferenceFindings(site, pageUrl, refs, origin, { fetchImpl = fetch } = {}) {
+  const partialLocalCopy = isLocalCopyAudit(site, origin);
   const unique = new Map();
   for (const ref of refs) {
     if (!ref.url) continue;
@@ -102,6 +114,7 @@ async function brokenReferenceFindings(site, pageUrl, refs, origin, { fetchImpl 
       if (entry.status > 0 && entry.status < 400) continue;
       const isImage = entry.tag === "img";
       const isInternal = new URL(entry.url).origin === origin;
+      if (partialLocalCopy && isInternal && entry.status === 404) continue;
       const rule = isImage ? "broken-image" : isInternal ? "broken-internal-link" : "broken-external-link";
       findings.push({
         site: site.name,
@@ -228,7 +241,8 @@ export function createBrowserAuditor({
   };
   return {
     scanSite(site) {
-      return withPage((page) => crawlSite(page, site, { maxPages, auditPageFn }));
+      const pageLimit = Number.isInteger(site?.maxPages) ? site.maxPages : maxPages;
+      return withPage((page) => crawlSite(page, site, { maxPages: pageLimit, auditPageFn }));
     },
     recheckPage(site, pageUrl) {
       return withPage(async (page) => {

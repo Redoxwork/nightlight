@@ -44,6 +44,33 @@ export function mapFindingUrls(site, finding, mapUrl) {
   return { ...mapped, id: createFindingId(site.slug, mapped) };
 }
 
+export function isAlreadyFixedFinding(finding) {
+  if (!finding) return false;
+  if (finding.alreadyFixed === true) return true;
+  if (finding.status === "already-fixed") return true;
+  return /already fixed/i.test(finding.reason ?? "") || /already fixed/i.test(finding.triageReason ?? "");
+}
+
+export function isCodeFixFinding(finding) {
+  if (!finding) return false;
+  if (finding.codeFix === true) return true;
+  if (finding.alreadyFixed === true) return false;
+  if (finding.solvedBy && finding.id && finding.solvedBy !== finding.id) return false;
+  return !isAlreadyFixedFinding(finding);
+}
+
+export function fixCounts(findings) {
+  const solvedFindings = findings.length;
+  const codeFixes = findings.filter(isCodeFixFinding).length;
+  const codeLabel = `${codeFixes} ${codeFixes === 1 ? "code fix" : "code fixes"}`;
+  const solvedLabel = `${solvedFindings} ${solvedFindings === 1 ? "finding" : "findings"} solved`;
+  return {
+    codeFixes,
+    solvedFindings,
+    label: `${codeLabel}, ${solvedLabel}`
+  };
+}
+
 export function scoreFindings(findings) {
   const penalty = findings.reduce((total, finding) => {
     if (finding.source === "link-check") return total + LINK_CHECK_PENALTY;

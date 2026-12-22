@@ -13,11 +13,11 @@ It never fakes a fix: a change only stays if the re-check proves the problem is 
 | **The chore** | Finding and fixing accessibility issues and dead links on live sites, every night |
 | **The crew** | Scout, Triage, Fixer, Gatekeeper (who also owns the SonarQube gate), Reporter, run as an Omega durable workflow |
 | **Who writes the fixes** | Tirion, called headless by the Fixer. It is the only part allowed to edit site code |
-| **Who built Nightlight** | Tirion, across 10 headless build sessions ([prompts](docs/tirion-prompts/), [session logs](docs/tirion-sessions/)) |
+| **Who built Nightlight** | Tirion, across 14 headless build sessions ([prompts](docs/tirion-prompts/), [session logs](docs/tirion-sessions/)) |
 | **Quality gate** | SonarQube Cloud, passing on `main` (0 bugs, 0 vulnerabilities, 0 code smells); fix PRs stay drafts until their gate passes |
 | **Unattended run** | 6.5 hours on GitHub Actions across two machines, with the second resuming the first one's saved state ([run logs](runs/)) |
-| **Result on the demo site** | Grade D (55) to A (100), 8 verified fixes in one pull request |
-| **Tests** | 140 passing, about 95% line coverage |
+| **Result on the demo site** | Grade D (68) to A (100), 8 verified fixes in one pull request |
+| **Tests** | 156 passing, about 95% line coverage |
 
 ## How Tirion and Omega work together
 
@@ -32,7 +32,7 @@ It never fakes a fix: a change only stays if the re-check proves the problem is 
 
 - **Omega** owns the crew: one workflow step per agent, a durable run store so a killed process resumes from its last saved step, a run lock so two processes never fight over one run, and an append-only `run.log`.
 - **Tirion** does two jobs: it built this whole project through headless sessions in GitHub Actions, and at night it is the Fixer's worker, making one small fix at a time on a branch.
-- **SonarQube Cloud** gates both Nightlight itself and every fix branch the crew pushes. Every Tirion build triggers a scan, the quality gate on `main` is green, and `main` has a rule that blocks merging until the `sonar` check passes. Nightlight opens fix pull requests as drafts and only Gatekeeper's Sonar gate marks them ready after the quality gate passes.
+- **SonarQube Cloud** gates both Nightlight itself and every fix branch the crew pushes. The scan of a fix branch covers Nightlight's code and the website files being fixed (`demo-site`, `real-sites`). Every Tirion build triggers a scan, the quality gate on `main` is green, and `main` has a rule that blocks merging until the `sonar` check passes. Nightlight opens fix pull requests as drafts and only Gatekeeper's Sonar gate marks them ready after the quality gate passes.
 
 ## Watch it work
 
@@ -183,7 +183,9 @@ cp sites.example.json sites.json
       "url": "https://example.com",
       "repo": "https://github.com/your-org/your-site.git",
       "subdir": "site",
-      "mode": "fix"
+      "mode": "fix",
+      "maxPages": 5,
+      "partialCopy": false
     },
     {
       "name": "Portfolio",
@@ -195,6 +197,17 @@ cp sites.example.json sites.json
 ```
 
 The committed `sites.json` contains two sites: `Crumb & Co demo` (fix mode, `subdir: "demo-site"`) and `Redox portfolio` (audit-only, no repo).
+
+Site entry options:
+
+- `name` (required) and `url` (required) identify the site.
+- `mode` is `fix` (default) or `audit-only`.
+- `repo` is required in `fix` mode and is the git repository Nightlight clones and works on.
+- `subdir` restricts changes and local re-checks to one directory inside the repo.
+- `maxPages` is an optional integer from `1` to `20`. It limits how many pages of that site the crawler visits on both the live scan and the fix-branch scan. Without it the normal limit applies. Any other value is rejected with a clear configuration error.
+- `partialCopy` is an optional boolean (default `false`). Set it to `true` when the repository copy does not contain every file the live site has. When Nightlight audits that local copy (gatekeeper before and after, already-fixed re-check, and fix-branch scan), it does not report broken internal links or broken images that point at the local server and have no file in the copy. Live audits still report real broken links and images.
+
+`sites.threejs.json` is an example site file for the three.js examples page (`https://threejs.org/examples/`). It sets `maxPages: 1` and `partialCopy: true` and uses the partial repo copy under `real-sites/threejs-examples`. three.js is a third-party project. Nightlight is not connected to or affiliated with it, and any fixes Nightlight makes are made on a copy in a separate branch, never on the live site.
 
 The repository also includes `demo-site/`, a hand-written static bakery site with planted fixable issues documented in `demo-site/KNOWN_ISSUES.md`.
 

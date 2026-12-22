@@ -137,3 +137,36 @@ test("subdir gatekeeper strips repeated trailing slashes from the site URL", asy
     rmSync(rootDir, { recursive: true, force: true });
   }
 });
+
+test("subdir gatekeeper rejects a fix whose issue is not reproduced in the local copy", async () => {
+  const rootDir = mkdtempSync(join(tmpdir(), "nightlight-subdir-not-reproduced-"));
+  try {
+    const dir = createSubdirRepo(rootDir, '<img class="hero" src="logo.svg">\n');
+    writeFileSync(
+      join(dir, "demo-site", "index.html"),
+      '<img class="hero" src="logo.svg" alt="Hero">\n',
+      "utf8"
+    );
+    const seenSites = [];
+    const recheckPage = async (url, localSite) => {
+      seenSites.push(localSite);
+      return { url, score: 100, findings: [] };
+    };
+    const outcome = await gateSubdirFix({
+      site: { ...site, partialCopy: true },
+      finding: { id: "f1", source: "axe", rule: "image-alt", selector: "img.hero", pageUrl },
+      dir,
+      dryRun: false,
+      recheckPage
+    });
+    assert.equal(outcome.kept, false);
+    assert.equal(outcome.reason, "issue not reproduced in the local copy");
+    assert.equal(seenSites.length, 1);
+    assert.equal(seenSites[0].partialCopy, true);
+    assert.equal(seenSites[0].localCopy, true);
+    assert.equal(readFileSync(join(dir, "demo-site", "index.html"), "utf8").includes('alt="Hero"'), false);
+    assert.equal(git(dir, ["log", "--oneline"]).trim().split("\n").length, 1);
+  } finally {
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});

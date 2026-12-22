@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { fingerprintFinding } from "./findings.js";
+import { fingerprintFinding, fixCounts, isAlreadyFixedFinding, isCodeFixFinding } from "./findings.js";
 import { gradeSite } from "./grading.js";
 import { existsWithin, readTextFileWithin } from "./safe-path.js";
 import { writeJsonAtomic, writeTextAtomic } from "./store.js";
@@ -58,11 +58,16 @@ export function buildReportData(state, { now = new Date() } = {}) {
       pushError: site.pushError ? cleanErrorText(site.pushError) : null,
       prUrl: site.prUrl ?? null,
       prError: site.prError ? cleanErrorText(site.prError, 500) : null,
-      sonar: site.sonar ?? null
+      sonar: site.sonar ?? null,
+      codeFixes: findings.filter((finding) => finding.status === "fixed" && isCodeFixFinding(finding)).length,
+      solvedFindings: findings.filter((finding) => finding.status === "fixed").length
     };
   });
   const allFindings = sites.flatMap((site) => site.findings);
   const byStatus = (status) => allFindings.filter((finding) => finding.status === status);
+  const fixed = byStatus("fixed");
+  const kept = fixed.filter(isCodeFixFinding);
+  const alreadyFixed = fixed.filter((finding) => !isCodeFixFinding(finding));
   return {
     runId: state.runId,
     status: state.status ?? "complete",
@@ -83,7 +88,10 @@ export function buildReportData(state, { now = new Date() } = {}) {
     sites,
     failedAudits: sites.flatMap((site) => site.failedAudits),
     regressions: allFindings.filter((finding) => finding.regression === true),
-    kept: byStatus("fixed"),
+    kept,
+    alreadyFixed,
+    codeFixes: kept.length,
+    solvedFindings: fixed.length,
     rejected: byStatus("rejected"),
     blocked: byStatus("blocked"),
     skipped: byStatus("skipped"),
@@ -161,12 +169,6 @@ export function loadOrCreateNightSummary(runDir, runId = null) {
 function nightFingerprint(site, finding) {
   const slug = site.slug ?? site.siteSlug ?? site.name ?? "";
   return `${slug}|${finding.pageUrl ?? ""}|${fingerprintFinding(finding)}`;
-}
-
-function isAlreadyFixedFinding(finding) {
-  if (finding.alreadyFixed === true) return true;
-  if (finding.status === "already-fixed") return true;
-  return /already fixed/i.test(finding.reason ?? "") || /already fixed/i.test(finding.triageReason ?? "");
 }
 
 function emptyNightSummary(runId) {
@@ -510,9 +512,13 @@ export function mergeCycleIntoNightSummary(existing, state, options = {}) {
 }
 
 export function nightSummaryToReportData(night) {
+  const kept = night.kept ?? [];
+  const alreadyFixed = night.alreadyFixed ?? [];
+  const counts = fixCounts([...kept, ...alreadyFixed]);
   const sites = Object.values(night.sites ?? {}).map((site) => {
     const first = site.firstGrade ?? null;
     const latest = site.latestGrade ?? null;
+    const siteSolved = [...kept, ...alreadyFixed].filter((entry) => entry.siteSlug === site.slug);
     return {
       name: site.name,
       slug: site.slug,
@@ -532,7 +538,9 @@ export function nightSummaryToReportData(night) {
       pushError: site.pushError ?? null,
       prUrl: site.prUrl ?? null,
       prError: site.prError ?? null,
-      sonar: site.sonar ?? null
+      sonar: site.sonar ?? null,
+      codeFixes: siteSolved.filter(isCodeFixFinding).length,
+      solvedFindings: siteSolved.length
     };
   });
   const stats = {
@@ -557,12 +565,14 @@ export function nightSummaryToReportData(night) {
     sites,
     failedAudits: night.failedAudits ?? [],
     regressions: night.regressions ?? [],
-    kept: night.kept ?? [],
+    kept,
     rejected: night.rejected ?? [],
     blocked: night.blocked ?? [],
     skipped: night.skipped ?? [],
     deferred: night.deferred ?? [],
-    alreadyFixed: night.alreadyFixed ?? [],
+    alreadyFixed,
+    codeFixes: counts.codeFixes,
+    solvedFindings: counts.solvedFindings,
     needsHuman: night.needsHuman ?? []
   };
 }
@@ -571,11 +581,65 @@ function sonarStatusCount(sites, status) {
   return (Array.isArray(sites) ? sites : []).filter((site) => site?.sonar?.status === status).length;
 }
 
+function reportFixCounts(data) {
+  const solved = [...(Array.isArray(data.kept) ? data.kept : []), ...(Array.isArray(data.alreadyFixed) ? data.alreadyFixed : [])];
+  return fixCounts(solved);
+}
+
+function findingCountLabel(count) {
+  return `${count} ${count === 1 ? "finding" : "findings"}`;
+}
+
+function groupSolvedForReport(findings) {
+  const groups = new Map();
+  for (const finding of findings) {
+    const solver =
+      finding.solvedBy ??
+      finding.fixId ??
+      finding.id ??
+      `${finding.pageUrl ?? ""}|${fingerprintFinding(finding)}`;
+    let group = groups.get(solver);
+    if (!group) {
+      group = { solver, site: finding.site, pageUrl: finding.pageUrl, rules: [], detail: "", count: 0 };
+      groups.set(solver, group);
+    }
+    group.count += 1;
+    if (finding.rule && !group.rules.includes(finding.rule)) group.rules.push(finding.rule);
+    const detail = cleanErrorText(finding.triageReason ?? finding.summary ?? finding.help ?? finding.reason ?? "", 200);
+    const codeFix = isCodeFixFinding(finding);
+    if (detail && (codeFix || !group.detail)) group.detail = detail;
+  }
+  return [...groups.values()].map((group) => ({
+    ...group,
+    rule: group.rules.length > 0 ? group.rules.join(", ") : "finding"
+  }));
+}
+
+function groupNeedsHumanForReport(findings) {
+  const groups = new Map();
+  for (const finding of findings ?? []) {
+    const key = `${finding.siteSlug ?? finding.site ?? ""}|${finding.pageUrl ?? ""}|${finding.rule ?? ""}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = { key, site: finding.site, pageUrl: finding.pageUrl, rule: finding.rule, details: [], count: 0 };
+      groups.set(key, group);
+    }
+    group.count += 1;
+    const detail = cleanErrorText(finding.triageReason ?? finding.reason ?? "", 200);
+    if (detail && !group.details.includes(detail)) group.details.push(detail);
+  }
+  return [...groups.values()].map((group) => ({
+    ...group,
+    detail: group.details.join("; ")
+  }));
+}
+
 export function fallbackSummary(data) {
   const gatesPassed = sonarStatusCount(data.sites, "passed");
   const gatesFailed = sonarStatusCount(data.sites, "failed");
+  const counts = reportFixCounts(data);
   return (
-    `Audited ${data.sites.length} site(s): ${data.kept.length} fix(es) kept, ` +
+    `Audited ${data.sites.length} site(s): ${counts.codeFixes} fix(es) kept (${counts.label}), ` +
     `${data.rejected.length} rejected, ${data.blocked.length} blocked, ${(data.deferred ?? []).length} deferred, ` +
     `${data.regressions.length} regression(s) and ${data.failedAudits.length} failed audit(s), ` +
     `and ${data.needsHuman.length} item(s) need human review. ` +
@@ -591,10 +655,11 @@ export function buildSummaryPrompt(data) {
       return `${site.name}: grade ${beforeGrade} -> ${afterGrade}${suffix}`;
     })
     .join("; ");
+  const counts = reportFixCounts(data);
   return (
     `Write a two-sentence executive summary of this overnight website audit for a morning report. ` +
     `Never ask questions. Use plain text only. Sites: ${siteSummary}. ` +
-    `Fixes kept: ${data.kept.length}. Fixes rejected: ${data.rejected.length}. ` +
+    `${counts.label}. Fixes rejected: ${data.rejected.length}. ` +
     `Fixes blocked: ${data.blocked.length}. Needs human: ${data.needsHuman.length}. ` +
     `Regressions: ${data.regressions.length}. Failed audits: ${data.failedAudits.length}. ` +
     `SonarQube gates passed: ${sonarStatusCount(data.sites, "passed")}. ` +
@@ -690,11 +755,13 @@ function timelineLines(cycles = []) {
 export function renderMarkdown(data) {
   const lines = [];
   const cyclesCompleted = data.cyclesCompleted ?? 1;
+  const counts = reportFixCounts(data);
   lines.push("# Nightlight Morning Report", "");
   lines.push(
     `Run \`${data.runId}\` | Status: **${data.status}** | Mode: **${data.dryRun ? "dry-run" : "live"}** | Cycles: ${cyclesCompleted}`
   );
-  lines.push(`Started: ${data.startedAt} | Ended: ${data.finishedAt}`, "");
+  lines.push(`Started: ${data.startedAt} | Ended: ${data.finishedAt}`);
+  lines.push(`Counts: ${counts.label}`, "");
   if (data.summary) lines.push(data.summary, "");
   if (Array.isArray(data.timeline) && data.timeline.length > 0) {
     lines.push("## Timeline", "");
@@ -741,15 +808,18 @@ export function renderMarkdown(data) {
       ])
     )
   );
+  const solvedFindings = [...(data.kept ?? []), ...(data.alreadyFixed ?? [])];
+  const solvedGroups = groupSolvedForReport(solvedFindings);
   lines.push("## Fixes kept", "");
   lines.push(
     markdownTable(
-      ["Site", "Page", "Rule", "Summary"],
-      data.kept.map((finding) => [
-        finding.site,
-        finding.pageUrl,
-        finding.rule,
-        finding.triageReason ?? finding.summary ?? finding.help ?? ""
+      ["Site", "Page", "Rule", "Findings", "Summary"],
+      solvedGroups.map((group) => [
+        group.site,
+        group.pageUrl,
+        group.rule,
+        findingCountLabel(group.count),
+        group.detail
       ])
     )
   );
@@ -808,34 +878,23 @@ export function renderMarkdown(data) {
       )
     );
   }
-  const alreadyFixed = data.alreadyFixed ?? [];
-  if (alreadyFixed.length > 0) {
-    lines.push("## Already fixed", "");
-    lines.push(
-      markdownTable(
-        ["Site", "Page", "Rule", "Note"],
-        alreadyFixed.map((finding) => [
-          finding.site,
-          finding.pageUrl,
-          finding.rule,
-          finding.triageReason ?? finding.reason ?? "already fixed"
-        ])
-      )
-    );
-  }
+  const needsHumanGroups = groupNeedsHumanForReport(data.needsHuman ?? []);
   lines.push("## Needs human", "");
   lines.push(
     markdownTable(
-      ["Site", "Page", "Rule", "Why"],
-      data.needsHuman.map((finding) => [
-        finding.site,
-        finding.pageUrl,
-        finding.rule,
-        finding.triageReason ?? finding.reason ?? ""
+      ["Site", "Page", "Rule", "Count", "Why"],
+      needsHumanGroups.map((group) => [
+        group.site,
+        group.pageUrl,
+        group.rule,
+        findingCountLabel(group.count),
+        group.detail
       ])
     )
   );
   lines.push("## Run stats", "");
+  lines.push(`- Code fixes (commits): ${counts.codeFixes}`);
+  lines.push(`- Findings solved: ${counts.solvedFindings}`);
   lines.push(`- Cycles: ${data.cyclesCompleted ?? 1}`);
   lines.push(`- Duration: ${formatDuration(data.stats.durationMs)} (${data.durationMs} ms)`);
   lines.push(`- Steps: ${data.stats.steps}`);
@@ -862,6 +921,7 @@ function htmlTable(headers, rows, emptyText) {
 
 export function renderHtml(data) {
   const cyclesCompleted = data.cyclesCompleted ?? 1;
+  const counts = reportFixCounts(data);
   const siteRows = data.sites.map((site) => [
     escapeHtml(site.name),
     escapeHtml(site.pages),
@@ -885,6 +945,21 @@ export function renderHtml(data) {
     escapeHtml(attemptsLabel(audit.attempts))
   ]);
   const findingHeaders = ["Site", "Page", "Rule", "Detail"];
+  const solvedFindings = [...(data.kept ?? []), ...(data.alreadyFixed ?? [])];
+  const solvedRows = groupSolvedForReport(solvedFindings).map((group) => [
+    escapeHtml(group.site),
+    escapeHtml(group.pageUrl),
+    escapeHtml(group.rule),
+    escapeHtml(findingCountLabel(group.count)),
+    escapeHtml(group.detail)
+  ]);
+  const needsHumanRows = groupNeedsHumanForReport(data.needsHuman ?? []).map((group) => [
+    escapeHtml(group.site),
+    escapeHtml(group.pageUrl),
+    escapeHtml(group.rule),
+    escapeHtml(findingCountLabel(group.count)),
+    escapeHtml(group.detail)
+  ]);
   const sonarRows = data.sites.map((site) => {
     const sonar = sonarStatusOf(site);
     return [
@@ -904,7 +979,12 @@ export function renderHtml(data) {
     ],
     [["Site", "Page", "Error", "Attempts"], "Failed audits", failedRows, "No failed audits."],
     [findingHeaders, "Regressions", findingRows(data.regressions, "regressionDetail"), "No regressions detected."],
-    [findingHeaders, "Fixes kept", findingRows(data.kept, "triageReason"), "No fixes were kept."],
+    [
+      ["Site", "Page", "Rule", "Findings", "Summary"],
+      "Fixes kept",
+      solvedRows,
+      "No fixes were kept."
+    ],
     [
       [...findingHeaders, "Attempts"],
       "Fixes rejected",
@@ -930,18 +1010,10 @@ export function renderHtml(data) {
       "No fixes were deferred."
     ]);
   }
-  if ((data.alreadyFixed ?? []).length > 0) {
-    sections.push([
-      findingHeaders,
-      "Already fixed",
-      findingRows(data.alreadyFixed, "triageReason"),
-      "No fixes were already fixed."
-    ]);
-  }
   sections.push([
-    findingHeaders,
+    ["Site", "Page", "Rule", "Count", "Why"],
     "Needs human",
-    findingRows(data.needsHuman, "triageReason"),
+    needsHumanRows,
     "Nothing needs human review."
   ]);
   const sectionHtml = sections
@@ -993,10 +1065,13 @@ footer { color:var(--muted); text-align:center; padding:28px 16px; font-size:.85
   <h1>Nightlight Morning Report</h1>
   <div class="meta">Run ${escapeHtml(data.runId)} | Status ${escapeHtml(data.status)} | ${data.dryRun ? "Dry run" : "Live run"} | Cycles: ${escapeHtml(cyclesCompleted)}</div>
   <div class="meta">Started: ${escapeHtml(data.startedAt)} | Ended: ${escapeHtml(data.finishedAt)}</div>
+  <div class="meta">${escapeHtml(counts.label)}</div>
 </header>
 <main>
   <div class="card summary">${escapeHtml(data.summary || fallbackSummary(data))}</div>
   <div class="stats">
+    <div class="stat"><div class="label">Code fixes</div><div class="value">${escapeHtml(counts.codeFixes)}</div></div>
+    <div class="stat"><div class="label">Findings solved</div><div class="value">${escapeHtml(counts.solvedFindings)}</div></div>
     <div class="stat"><div class="label">Cycles</div><div class="value">${escapeHtml(cyclesCompleted)}</div></div>
     <div class="stat"><div class="label">Duration</div><div class="value">${escapeHtml(formatDuration(data.stats.durationMs))}</div></div>
     <div class="stat"><div class="label">Steps</div><div class="value">${escapeHtml(data.stats.steps)}</div></div>
