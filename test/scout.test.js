@@ -292,3 +292,72 @@ test("auditPage tolerates empty axe results and a page without queryable referen
   });
   assert.deepEqual(result, { url: "https://example.com/", score: 100, findings: [] });
 });
+
+test("scanner honors a per-site maxPages override", async () => {
+  const { browser } = fakeBrowser({
+    linksByUrl: {
+      "https://example.com/": ["https://example.com/about", "https://example.com/contact"]
+    }
+  });
+  const audited = [];
+  const auditor = createBrowserAuditor({
+    maxPages: 20,
+    launch: async () => browser,
+    auditPageFn: async (_page, url) => {
+      audited.push(url);
+      return { url, score: 100, findings: [] };
+    }
+  });
+  await auditor.scanSite({ ...site, maxPages: 1 });
+  assert.deepEqual(audited, ["https://example.com/"]);
+});
+
+test("partialCopy local audits ignore missing local files while live audits still report them", async () => {
+  const elements = [
+    { tag: "A", href: "http://127.0.0.1:4321/missing.html" },
+    { tag: "IMG", src: "http://127.0.0.1:4321/missing.png" }
+  ];
+  const page = {
+    async $$eval() {
+      return elements.map((element) => ({
+        tag: element.tag.toLowerCase(),
+        url: element.A_OR_SRC ?? element.href ?? element.src
+      }));
+    }
+  };
+  const localSite = { name: "Example", slug: "example", url: "http://127.0.0.1:4321/" };
+  const localFetch = async () => ({ status: 404, body: { cancel() {} } });
+  const axeBuilder = () => ({ analyze: async () => ({ violations: [] }) });
+  const partialLocal = await auditPage(page, "http://127.0.0.1:4321/", {
+    site: { ...localSite, partialCopy: true },
+    axeBuilder,
+    fetchImpl: localFetch
+  });
+  assert.deepEqual(partialLocal.findings, []);
+  const fullLocal = await auditPage(page, "http://127.0.0.1:4321/", {
+    site: { ...localSite, partialCopy: false },
+    axeBuilder,
+    fetchImpl: localFetch
+  });
+  assert.deepEqual(
+    fullLocal.findings.map((finding) => finding.rule).sort(),
+    ["broken-image", "broken-internal-link"]
+  );
+  const livePage = {
+    async $$eval() {
+      return [
+        { tag: "a", url: "https://example.com/missing.html" },
+        { tag: "img", url: "https://example.com/missing.png" }
+      ];
+    }
+  };
+  const live = await auditPage(livePage, "https://example.com/", {
+    site: { name: "Example", slug: "example", url: "https://example.com/", partialCopy: true },
+    axeBuilder,
+    fetchImpl: localFetch
+  });
+  assert.deepEqual(
+    live.findings.map((finding) => finding.rule).sort(),
+    ["broken-image", "broken-internal-link"]
+  );
+});

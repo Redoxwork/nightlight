@@ -49,7 +49,13 @@ export async function gateFix({ finding, pageState, recheck, dir, dryRun }) {
       return { kept: false, reason: commit.reason };
     }
   }
-  return { kept: true, reason: null, score: recheckResult.score, findings: afterFingerprints };
+  return {
+    kept: true,
+    reason: null,
+    score: recheckResult.score,
+    findings: afterFingerprints,
+    linkCheckAvailable: recheckResult?.checks?.linkCheck !== false
+  };
 }
 
 export async function gateSubdirFix({ site, finding, dir, dryRun, recheckPage }) {
@@ -76,15 +82,20 @@ export async function gateSubdirFix({ site, finding, dir, dryRun, recheckPage })
       return mapped;
     };
     const localUrl = localUrlForPage(server.url, site.url, finding.pageUrl);
-    const localSite = { ...site, url: localUrl };
+    const localSite = { ...site, url: localUrl, localCopy: true };
     const before = mapRecheck(await recheckPage(localUrl, localSite));
+    const beforeFingerprints = (before.findings ?? []).map(fingerprintFinding);
+    if (!beforeFingerprints.includes(fingerprintFinding(finding))) {
+      if (!dryRun) cleanWorktree(dir);
+      return { kept: false, reason: "issue not reproduced in the local copy" };
+    }
     server.setRoot(join(dir, site.subdir));
     const after = mapRecheck(await recheckPage(localUrl, localSite));
     return await gateFix({
       finding,
       pageState: {
         score: before.score,
-        findings: (before.findings ?? []).map(fingerprintFinding)
+        findings: beforeFingerprints
       },
       recheck: async () => after,
       dir,

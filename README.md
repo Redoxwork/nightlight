@@ -183,7 +183,9 @@ cp sites.example.json sites.json
       "url": "https://example.com",
       "repo": "https://github.com/your-org/your-site.git",
       "subdir": "site",
-      "mode": "fix"
+      "mode": "fix",
+      "maxPages": 5,
+      "partialCopy": false
     },
     {
       "name": "Portfolio",
@@ -195,6 +197,17 @@ cp sites.example.json sites.json
 ```
 
 The committed `sites.json` contains two sites: `Crumb & Co demo` (fix mode, `subdir: "demo-site"`) and `Redox portfolio` (audit-only, no repo).
+
+Site entry options:
+
+- `name` (required) and `url` (required) identify the site.
+- `mode` is `fix` (default) or `audit-only`.
+- `repo` is required in `fix` mode and is the git repository Nightlight clones and works on.
+- `subdir` restricts changes and local re-checks to one directory inside the repo.
+- `maxPages` is an optional integer from `1` to `20`. It limits how many pages of that site the crawler visits on both the live scan and the fix-branch scan. Without it the normal limit applies. Any other value is rejected with a clear configuration error.
+- `partialCopy` is an optional boolean (default `false`). Set it to `true` when the repository copy does not contain every file the live site has. When Nightlight audits that local copy (gatekeeper before and after, already-fixed re-check, and fix-branch scan), it does not report broken internal links or broken images that point at the local server and have no file in the copy. Live audits still report real broken links and images.
+
+`sites.threejs.json` is an example site file for the three.js examples page (`https://threejs.org/examples/`). It sets `maxPages: 1` and `partialCopy: true` and uses the partial repo copy under `real-sites/threejs-examples`. three.js is a third-party project. Nightlight is not connected to or affiliated with it, and any fixes Nightlight makes are made on a copy in a separate branch, never on the live site.
 
 The repository also includes `demo-site/`, a hand-written static bakery site with planted fixable issues documented in `demo-site/KNOWN_ISSUES.md`.
 

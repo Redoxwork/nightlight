@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_MAX_TIRION_CALLS, DEFAULT_TIRION_TIMEOUT_MS } from "./config.js";
-import { createFindingId, fingerprintFinding, mapFindingUrls } from "./findings.js";
+import { createFindingId, fingerprintFinding, fixCounts, mapFindingUrls } from "./findings.js";
 import { applyFix, buildPullRequestDescription, buildPullRequestTitle } from "./fixer.js";
 import { gateFix, gateSubdirFix } from "./gatekeeper.js";
 import {
@@ -128,7 +128,7 @@ async function recheckLocalTarget(context, site, pageUrl) {
   const server = await startStaticServer({ root, basePath });
   try {
     const localUrl = localUrlForPage(server.url, site.url, pageUrl);
-    const localSite = { ...site, url: localUrl };
+    const localSite = { ...site, url: localUrl, localCopy: true };
     const result = await context.auditor.recheckPage(localSite, localUrl);
     const mapUrl = (url) => (typeof url === "string" ? liveUrlForLocalPage(server.url, site.url, url) : url);
     const mapped = {
@@ -172,7 +172,7 @@ async function scanSiteFor(context, site, dir) {
     if (!exported.ok) throw new Error(`branch audit export failed: ${exported.reason}`);
     const basePath = siteBasePath(site.url);
     server = await startStaticServer({ root: exportDir, basePath });
-    const localSite = { ...site, url: localUrlForPage(server.url, site.url, site.url) };
+    const localSite = { ...site, url: localUrlForPage(server.url, site.url, site.url), localCopy: true };
     context.runLog.append({
       agent: "scout",
       description: `audited fix branch ${site.branch} locally`
@@ -322,10 +322,10 @@ async function runFixerApply(context, meta, site, finding) {
       summary: `fix ${index} of ${total}: skipped ${finding.rule} on ${finding.pageUrl} (dry-run)`
     };
   }
-  const earlierFixed = site.findings.some(
+  const earlierFix = site.findings.find(
     (item) => item.id !== finding.id && item.pageUrl === finding.pageUrl && item.status === "fixed"
   );
-  if (earlierFixed) {
+  if (earlierFix) {
     let stillPresent;
     try {
       const recheck = await recheckLocalTarget(context, site, finding.pageUrl);
@@ -342,6 +342,7 @@ async function runFixerApply(context, meta, site, finding) {
         status: "fixed",
         reason: "already fixed by an earlier fix",
         alreadyFixed: true,
+        solvedBy: earlierFix.solvedBy ?? earlierFix.id,
         summary: `fix ${index} of ${total}: already fixed by an earlier fix: ${finding.rule} on ${finding.pageUrl}`
       };
     }
@@ -442,12 +443,34 @@ function keptFindingsForBranch(context, site, currentKept) {
     merged.push(finding);
   };
   const night = context.runDir ? loadNightSummary(context.runDir) : null;
-  for (const entry of night?.kept ?? []) {
+  for (const entry of [...(night?.kept ?? []), ...(night?.alreadyFixed ?? [])]) {
     if (entry.siteSlug !== site.slug) continue;
     if (entry.branch && site.branch && entry.branch !== site.branch) continue;
     add(entry);
   }
   for (const finding of currentKept) add(finding);
+  return merged;
+}
+
+function needsHumanFindingsForBranch(context, site) {
+  const seen = new Set();
+  const merged = [];
+  const add = (finding) => {
+    if (!finding) return;
+    const key = `${finding.pageUrl ?? ""}|${finding.rule ?? ""}|${fingerprintFinding(finding)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    merged.push(finding);
+  };
+  const night = context.runDir ? loadNightSummary(context.runDir) : null;
+  for (const entry of night?.needsHuman ?? []) {
+    if (entry.siteSlug !== site.slug) continue;
+    if (entry.branch && site.branch && entry.branch !== site.branch) continue;
+    add(entry);
+  }
+  for (const finding of site.findings ?? []) {
+    if (finding.status === "needs-human") add(finding);
+  }
   return merged;
 }
 
@@ -467,8 +490,9 @@ function openSitePullRequest(context, site, keptFindings, pushed) {
     };
   }
   const allKept = keptFindingsForBranch(context, site, keptFindings);
+  const allNeedsHuman = needsHumanFindingsForBranch(context, site);
   const title = buildPullRequestTitle(site, allKept);
-  const body = buildPullRequestDescription(site, allKept);
+  const body = buildPullRequestDescription(site, allKept, allNeedsHuman);
   let result;
   try {
     result = openPullRequest({
@@ -521,8 +545,9 @@ function runFixerFinalize(context, site) {
   const pr = openSitePullRequest(context, site, fixedFindings, pushed);
   const hadQueued = site.findings.some((finding) => finding.fixIndex !== undefined);
   const counts = countStatuses(site.findings);
+  const totals = fixCounts(fixedFindings);
   const finished = hadQueued
-    ? `finished ${site.name}: ${counts.fixed} kept, ${counts.rejected} rejected, ${counts.blocked} blocked, ${counts.skipped} skipped`
+    ? `finished ${site.name}: ${totals.label}, ${counts.rejected} rejected, ${counts.blocked} blocked, ${counts.skipped} skipped`
     : `no queued fixes for ${site.name}`;
   site.phase = "rechecked";
   const parts = [pushSummary, pr.summary, finished].filter(Boolean);
@@ -539,6 +564,24 @@ function runFixerFinalize(context, site) {
 function runFixer(context, meta, site) {
   if (meta.phase === "finalize") return runFixerFinalize(context, site);
   return runFixerApply(context, meta, site, requireFinding(site, meta));
+}
+
+function settleOtherQueuedFindings(site, finding, afterFindings, { linkCheckAvailable = true } = {}) {
+  const after = new Set(afterFindings ?? []);
+  return (site.findings ?? [])
+    .filter(
+      (other) =>
+        other.id !== finding.id &&
+        other.pageUrl === finding.pageUrl &&
+        other.status === "queued" &&
+        (linkCheckAvailable || other.source !== "link-check") &&
+        !after.has(fingerprintFinding(other))
+    )
+    .map((other) => ({
+      findingId: other.id,
+      reason: "already fixed by an earlier fix",
+      solvedBy: finding.id
+    }));
 }
 
 async function runGatekeeper(context, meta, site) {
@@ -574,13 +617,35 @@ async function runGatekeeper(context, meta, site) {
     const watch = loadRegressionWatch(context.rootDir);
     recordKeptFix(watch, site, finding, context.now().toISOString());
     saveRegressionWatch(context.rootDir, watch);
+    const settled = settleOtherQueuedFindings(site, finding, outcome.findings, {
+      linkCheckAvailable: outcome.linkCheckAvailable !== false
+    });
+    if (settled.length > 0) {
+      try {
+        const noun = settled.length === 1 ? "finding" : "findings";
+        context.runLog.append({
+          agent: "gatekeeper",
+          description: `1 fix solved ${settled.length} ${noun} on ${finding.pageUrl}`,
+          maxChars: 400
+        });
+      } catch {
+        // Logging the settlement must never fail the run.
+      }
+    }
+    const settledNote =
+      settled.length > 0
+        ? `; ${settled.length} ${settled.length === 1 ? "finding" : "findings"} already fixed by an earlier fix`
+        : "";
     return {
       findingId: finding.id,
       kept: true,
+      codeFix: true,
+      solvedBy: finding.id,
       reason: null,
       score: outcome.score,
       findings: outcome.findings,
-      summary: `kept fix ${index} of ${total}: ${finding.rule} on ${finding.pageUrl} (score ${pageState.score} -> ${outcome.score})`
+      settled,
+      summary: `kept fix ${index} of ${total}: ${finding.rule} on ${finding.pageUrl} (score ${pageState.score} -> ${outcome.score})${settledNote}`
     };
   }
   const attempt = recordFindingAttempt({
