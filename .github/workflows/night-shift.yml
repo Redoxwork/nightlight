@@ -27,6 +27,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  actions: write   # the crew starts a SonarQube scan of its fix branch
 
 concurrency:
   group: night-shift
@@ -46,6 +47,7 @@ env:
   NIGHTLIGHT_CYCLE_MINUTES: ${{ inputs.cycle_minutes || '20' }}
   HOURS: ${{ inputs.hours_per_shift || '3.25' }}
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
 jobs:
   first-shift:

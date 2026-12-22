@@ -10,6 +10,10 @@ permissions:
   contents: read
   pull-requests: read
 
+concurrency:
+  group: sonar-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   sonar:
     runs-on: ubuntu-latest
@@ -32,3 +36,10 @@ jobs:
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: https://sonarcloud.io
+        with:
+          # Fail this job (and the required `sonar` check) when the quality gate fails.
+          # A scan started on a fix branch is analysed as that branch.
+          args: >
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.qualitygate.timeout=600
+            ${{ github.event_name == 'workflow_dispatch' && github.ref_name != 'main' && format('-Dsonar.branch.name={0}', github.ref_name) || '' }}
