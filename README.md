@@ -13,11 +13,11 @@ It never fakes a fix: a change only stays if the re-check proves the problem is 
 | **The chore** | Finding and fixing accessibility issues and dead links on live sites, every night |
 | **The crew** | Scout, Triage, Fixer, Gatekeeper (who also owns the SonarQube gate), Reporter, run as an Omega durable workflow |
 | **Who writes the fixes** | Tirion, called headless by the Fixer. It is the only part allowed to edit site code |
-| **Who built Nightlight** | Tirion, across 10 headless build sessions ([prompts](docs/tirion-prompts/), [session logs](docs/tirion-sessions/)) |
+| **Who built Nightlight** | Tirion, across 14 headless build sessions ([prompts](docs/tirion-prompts/), [session logs](docs/tirion-sessions/)) |
 | **Quality gate** | SonarQube Cloud, passing on `main` (0 bugs, 0 vulnerabilities, 0 code smells); fix PRs stay drafts until their gate passes |
 | **Unattended run** | 6.5 hours on GitHub Actions across two machines, with the second resuming the first one's saved state ([run logs](runs/)) |
 | **Result on the demo site** | Grade D (68) to A (100), 8 verified fixes in one pull request |
-| **Tests** | 140 passing, about 95% line coverage |
+| **Tests** | 156 passing, about 95% line coverage |
 
 ## How Tirion and Omega work together
 
