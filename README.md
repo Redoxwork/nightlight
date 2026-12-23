@@ -16,8 +16,20 @@ It never fakes a fix: a change only stays if the re-check proves the problem is 
 | **Who built Nightlight** | Tirion, across 14 headless build sessions ([prompts](docs/tirion-prompts/), [session logs](docs/tirion-sessions/)) |
 | **Quality gate** | SonarQube Cloud, passing on `main` (0 bugs, 0 vulnerabilities, 0 code smells); fix PRs stay drafts until their gate passes |
 | **Unattended run** | 6.5 hours on GitHub Actions across two machines, with the second resuming the first one's saved state ([run logs](runs/)) |
+| **Result on a real site** | Copy of the [three.js examples page](https://threejs.org/examples/): F (0) to D (65), all 620 fixable findings cleared by 3 code fixes, 6 left for a human ([PR #7](https://github.com/Redoxwork/nightlight/pull/7), [report](runs/night-20261222-1956/MORNING_REPORT.md)) |
 | **Result on the demo site** | Grade D (68) to A (100), 8 verified fixes in one pull request |
 | **Tests** | 156 passing, about 95% line coverage |
+
+## Real-site test: three.js
+
+We pointed Nightlight at a page we did not build. The live three.js examples page had 619 images with no `alt` attribute and a search box with no label.
+
+- **It got the fix wrong three times.** Those tries made some images repeat the link title next to them. Gatekeeper found the new problem on the re-check and rejected all three.
+- **The fourth try worked.** One changed line in the page template cleared every example picture. Two more small fixes handled the last icon and the search box.
+- **0 to 65 in under two minutes**, from the first scan to the last kept fix. The report says 617 findings solved because it counts the three rejected tries separately. The later fix cleared those too.
+- **Six findings were left for a human**, because they are not on the safe-fix list.
+
+The fixes are on a credited copy in [`real-sites/threejs-examples`](real-sites/threejs-examples/ABOUT.md). The live site was not changed, and Nightlight is not connected to the three.js project.
 
 ## How Tirion and Omega work together
 
@@ -36,7 +48,7 @@ It never fakes a fix: a change only stays if the re-check proves the problem is 
 
 ## Watch it work
 
-- Demo video (2:50): https://youtu.be/euVM7kZY6SY
+- Demo video (2:43): https://youtu.be/Pdci-93-hG0
 - Start a night: **Actions → Night Shift → Run workflow** (two 3¼-hour shifts, about 6.5 hours)
 - Pull-the-plug test locally: `./scripts/pull-the-plug.sh` (kills the crew mid-fix, restarts it, prints the lines that prove it resumed)
 - Read the night: `runs/<run-id>/run.log` and `runs/<run-id>/MORNING_REPORT.md`
