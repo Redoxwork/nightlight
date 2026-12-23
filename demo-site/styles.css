@@ -68,7 +68,7 @@ h1 {
 }
 
 .opening-note {
-  color: #c9c0b7;
+  color: var(--crust);
   font-style: italic;
 }
 
