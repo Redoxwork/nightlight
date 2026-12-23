@@ -48,7 +48,7 @@ The fixes are on a credited copy in [`real-sites/threejs-examples`](real-sites/t
 
 ## Watch it work
 
-- Demo video (2:50): https://youtu.be/euVM7kZY6SY
+- Demo video (2:43): https://youtu.be/Pdci-93-hG0
 - Start a night: **Actions → Night Shift → Run workflow** (two 3¼-hour shifts, about 6.5 hours)
 - Pull-the-plug test locally: `./scripts/pull-the-plug.sh` (kills the crew mid-fix, restarts it, prints the lines that prove it resumed)
 - Read the night: `runs/<run-id>/run.log` and `runs/<run-id>/MORNING_REPORT.md`
